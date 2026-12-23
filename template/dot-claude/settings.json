@@ -31,7 +31,8 @@
       "Edit(/.nen7510-harness)",
       "Edit(/.nen7510-choices)",
       "Edit(/docs/releases/**)",
-      "Edit(/.githooks/**)"
+      "Edit(/.githooks/**)",
+      "Edit(/docs/agent-sessions/**)"
     ]
   },
   "hooks": {
@@ -65,6 +66,17 @@
             "type": "command",
             "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/bsn-guard.sh\"",
             "timeout": 20
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "bash \"$CLAUDE_PROJECT_DIR/.claude/hooks/session-record.sh\"",
+            "timeout": 30
           }
         ]
       }

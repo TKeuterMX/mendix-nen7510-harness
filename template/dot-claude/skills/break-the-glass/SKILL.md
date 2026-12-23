@@ -14,6 +14,9 @@ A professional may need a patient's data without a treatment relationship, in an
 5. The access rules (skill `access-model-zorg`) admit the professional while `VerlooptOp` lies ahead.
 6. A scheduled event lists the day's emergency accesses for the privacy officer, who records the review outcome on each `Noodtoegang` (`Beoordeling`, `BeoordeeldDoor`, `BeoordeeldOp`).
 
+## Marking the flow
+The microflow that grants emergency access must find a patient without a relationship, so it reads dossier data without entity access. Put `[BREAK-THE-GLASS]` in its documentation: the checks then accept it only when it logs the access and takes a reason (NEN012), and list it for review (NEN027). Keep it to one such microflow per app; it is tier critical.
+
 ## Rules
 - No role may change or delete a `Noodtoegang` except the review fields, which only the privacy-officer role writes.
 - The period is a constant, so the organisation sets it, not the developer.

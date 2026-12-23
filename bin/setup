@@ -85,7 +85,7 @@ find . -type f | sed 's|^\./||' | while read -r f; do
   case "$dst" in .claude/settings.json|.claude/hooks/*) [ "$(get ai_tool)" = claude-code ] || continue;; CLAUDE.md) [ "$(get ai_tool)" = claude-code ] || continue;; esac
   copy "$HARNESS/template/$f" "$PROJECT/$dst"
 done
-chmod +x "$PROJECT"/.claude/hooks/*.sh "$PROJECT"/checks/*.sh "$PROJECT"/tools/dossier "$PROJECT"/tools/evidence "$PROJECT"/tools/audit "$PROJECT"/tools/kwartaalrapport 2>/dev/null || true
+chmod +x "$PROJECT"/.claude/hooks/*.sh "$PROJECT"/checks/*.sh "$PROJECT"/tools/dossier "$PROJECT"/tools/evidence "$PROJECT"/tools/audit "$PROJECT"/tools/kwartaalrapport "$PROJECT"/tools/acceptance 2>/dev/null || true
 
 case "$(get ai_tool)" in
   github-copilot) copy "$HARNESS/adapters/copilot/copilot-instructions.md" "$PROJECT/.github/copilot-instructions.md" ;;
@@ -100,6 +100,7 @@ case "$(get vcs_ci)" in
   team-server) copy "$HARNESS/ci/team-server/pre-push" "$PROJECT/.githooks/pre-push"; git -C "$PROJECT" config core.hooksPath .githooks 2>/dev/null || true ;;
 esac
 
+mkdir -p "$PROJECT/vendor/modules"; copy "$HARNESS/modules/NEN7513InzageLog.mpk" "$PROJECT/vendor/modules/NEN7513InzageLog.mpk"
 CO="$PROJECT/CODEOWNERS"; [ "$(get vcs_ci)" = github ] && CO="$PROJECT/.github/CODEOWNERS"
 if [ ! -e "$CO" ] || [ $FORCE -eq 1 ]; then mkdir -p "$(dirname "$CO")"; cat > "$CO" <<EOF
 # Critical paths (REVIEW.md, tier critical): a CODEOWNER must approve.
@@ -153,6 +154,7 @@ awk 'NF||!b{print} {b=!NF}' "$PROJECT/keuzes.md" > "$PROJECT/keuzes.md.tmp" && m
 echo "  written  keuzes.md"; fi
 
 printf '%sowner_codeowner=%s\nowner_product=%s\nowner_security=%s\nowner_privacy=%s\nowner_dev=%s\nowner_management=%s\n' "$ENV" "$OWNER" "$OWNER_PRODUCT" "$OWNER_SECURITY" "$OWNER_PRIVACY" "$OWNER_DEV" "$OWNER_MANAGEMENT" > "$PROJECT/.nen7510-choices"
+for ig in .nen7510-cache/ tests/acceptance/node_modules/ docs/releases/_current/; do grep -qxF "$ig" "$PROJECT/.gitignore" 2>/dev/null || printf '%s\n' "$ig" >> "$PROJECT/.gitignore"; done
 HV="$(git -C "$HARNESS" describe --tags --always --dirty 2>/dev/null || echo unversioned)"
 HR="$(git -C "$HARNESS" remote get-url origin 2>/dev/null || echo "")"
 CS="$(bash "$HARNESS/bin/checks-hash" "$PROJECT/checks")"

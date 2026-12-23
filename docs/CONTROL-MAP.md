@@ -24,22 +24,22 @@ Numbering follows ISO/IEC 27002:2022, the basis of NEN 7510-2:2024+A1:2026.
 | 5.19–5.23 Suppliers, cloud | Assessed suppliers with assurance reports | `keuzes.md` (AI tool, model access, hosting), `beleid/leveranciersregister.md` | evidence |
 | 5.24–5.28 Incidents | Signals, registration, reporting deadlines | `beleid/incidentprocedure.md` (Cbw 24h/72h/1 month, GDPR 72h) | evidence |
 | 5.29 / 5.30 Continuity | Care goes on when the app is down | Skill `continuity`, RTO/RPO in `keuzes.md`, restore test per profile, rollback plan per release | instruction, evidence |
-| 5.34 / 8.12 Privacy, data leakage | No patient data where it does not belong | BSN guard on prompts, Bash and file tools (hook); BSN001 scan of the repo (check); NEN019 (offline sync of dossier data), NEN020 (exports of dossier grids) | hook, check |
+| 5.34 / 8.12 Privacy, data leakage | No patient data or secrets where they do not belong | BSN guard on prompts, Bash and file tools (hook); BSN001 and SECR001 scans of the repo, gitleaks over the history in CI (check, CI); NEN019 (offline sync of dossier data), NEN020 (exports of dossier grids) | hook, check |
 | 6.3 Training | Developers trained in secure Mendix + AI | `beleid/training.md` | evidence |
 | 8.2 / 8.31 Privileged access, separation | Least privilege, also for agents; no production access | Deny rules (secrets, force-push, push to main, merge, edits to checks, CI, tools and evidence); branch protection; no production credentials in the agent environment | hook, CI, instruction |
 | 8.4 Access to source code | Who may change the model and the rules | CODEOWNERS on critical paths, protected `checks/`, `tools/`, CI and `.nen7510-harness` | CI |
 | 8.5 Secure authentication | SSO/MFA, no anonymous access to patient data | NEN005 (anonymous on), NEN014, NEN031 (weak password hashing, strict page URL check off); IdP choice | check |
-| 8.8 Technical vulnerabilities | Platform and components up to date | Mendix version, modules, widgets and JARs in the SBOM of every release. An automated vulnerability scan is not built yet (see Gaps). | evidence |
+| 8.8 Technical vulnerabilities | Platform and components up to date | VULN001/VULN002: JARs, widgets and modules against OSV (full checks and CI); SBOM in every release | check, CI, evidence |
 | 8.9 Configuration | Safe settings per environment | NEN008 (secret in a constant's default value), NEN021 (test or seed module reachable in production) | check |
 | 8.15 Logging (+ NEN 7513) | Who viewed, searched or exchanged which patient's data | Module `NEN7513InzageLog`; NEN009 (page reads dossier data without a microflow), NEN010 (data source without logging, nanoflow, or fail-open logging), NEN016 (OData exposes dossier data without a read microflow), NEN026 (writable log) | check, CI |
 | 8.16 Monitoring, log review | The log is actually reviewed | Review queue in the module, `beleid/logcontrole.md`, review frequency per profile, review coverage in the quarterly report | evidence |
 | 8.25 Secure development life cycle | A written SDLC that covers AI | `beleid/ontwikkelbeleid.md`, this harness, `keuzes.md`, the ontwikkeldossier | evidence |
-| 8.26 Application security requirements | Requirements per app, tested | `spec.md` security section; acceptance tests protected from agent edits. CI does not yet run acceptance tests (see Gaps). | instruction, hook |
+| 8.26 Application security requirements | Requirements per app, tested | `spec.md` security section; acceptance tests protected from agent edits and run by `tools/acceptance` (CI workflow on release tags) | instruction, hook, CI, evidence |
 | 8.27 Secure architecture | Principles | Skill `access-model-zorg`, `docs/decisions/` | instruction |
 | 8.28 Secure coding | Review, scans, component policy | `mendix app check` with security recommendations plus all NEN rules; NEN011 (Java/JavaScript); fresh-agent review against `REVIEW.md`; components in `docs/components.md` and the SBOM | check, CI, evidence |
-| 8.29 Security testing | Tested before release | Skill `verify`, releasechecklist, pentest frequency per profile | instruction, evidence |
+| 8.29 Security testing | Tested before release | Skill `verify`; `tools/acceptance` with negative security tests per role and a ZAP baseline; releasechecklist; pentest frequency per profile | instruction, CI, evidence |
 | 8.30 Outsourced development | Partner works to the same standard | The harness itself, `keuzes.md` with the partner as owner, contract clause in `beleid/ontwikkelbeleid.md` | evidence |
-| 8.32 Change management | Every release traceable to an approved change | Small PRs, `Assisted-by` trailer (CI check on AI-looking commits), PR template, release evidence with reviewers, approvals and role-matrix diff, `tools/audit steekproef` | CI, evidence |
+| 8.32 Change management | Every release traceable to an approved change, also for AI changes | Agent-session records (SessionEnd hook, `tools/audit sessions`); small PRs, `Assisted-by` trailer (CI check on AI-looking commits), PR template, release evidence with reviewers, approvals and role-matrix diff, `tools/audit steekproef` | CI, evidence |
 | 8.33 Test information | No production data in test | Skill `test-data`, BSN guard, BSN001 | hook, check, instruction |
 | Treatment relationship | Access only with a relationship | Skill `access-model-zorg`; NEN015, NEN002 | check |
 | Break-the-glass | Emergency access with reason, time limit, log and review | Skill `break-the-glass`; logging and review queue in the module. No lint rule checks the flow itself. | instruction, evidence |
@@ -54,9 +54,9 @@ Numbering follows ISO/IEC 27002:2022, the basis of NEN 7510-2:2024+A1:2026.
 | Show that you improve (PDCA) | `tools/kwartaalrapport` → trends, review coverage, log reviews versus profile, improvement actions, management review input (NEN 7510-1 9.2/9.3) |
 
 ## Gaps (known, on the roadmap)
-- Automated vulnerability scan of JARs and widgets against OSV (8.8); secret scanning such as gitleaks in CI.
-- A CI runner for acceptance tests and a DAST baseline (8.26, 8.29).
-- An audit trail of agent sessions (OpenTelemetry or session-log export).
+- Vulnerability scan coverage: Marketplace modules and widgets without npm metadata are listed but not scanned (8.8).
+- ZAP runs unauthenticated; an authenticated DAST scan per role is not built.
+- Agent-session records exist for Claude Code only.
 - Not lintable: session timeout and security headers (Mendix Portal and runtime settings: deployment checklist), and whom a workflow task targets (review).
 
 ## Out of scope (the organisation's own ISMS)

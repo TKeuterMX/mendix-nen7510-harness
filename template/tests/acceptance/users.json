@@ -1,0 +1,12 @@
+{
+  "_comment": "VOORBEELD - pas aan. Synthetische testgebruikers voor tools/acceptance. Wachtwoorden NOOIT hier: alleen de naam van de omgevingsvariabele (password_env). Niet gezet = willekeurig wachtwoord voor die ene run. 'roles' zijn gebruikersrollen van de app; 'entity' is de gebruikersentiteit (Administration.Account of System.User).",
+  "entity": "Administration.Account",
+  "users": [
+    {"key": "zorgverlener", "name": "acc_zorgverlener", "roles": ["Zorgverlener"], "password_env": "ACC_PW_ZORGVERLENER",
+     "note": "heeft een behandelrelatie met 'Jan Testpatient' (seed.scm)"},
+    {"key": "zorgverlener2", "name": "acc_zorgverlener2", "roles": ["Zorgverlener"], "password_env": "ACC_PW_ZORGVERLENER2",
+     "note": "zelfde rol, GEEN behandelrelatie"},
+    {"key": "privacy", "name": "acc_privacy", "roles": ["PrivacyOfficer"], "password_env": "ACC_PW_PRIVACY",
+     "note": "leest de inzagelog"}
+  ]
+}

@@ -4,6 +4,6 @@
 set -eu
 d="${1:?usage: checks-hash <checks-dir>}"
 cd "$d"
-find . -type f ! -name exceptions.tsv ! -name dossier-entities.txt ! -name '*.pyc' ! -path '*/__pycache__/*' | LC_ALL=C sort | while read -r f; do
+find . -type f ! -name exceptions.tsv ! -name dossier-entities.txt ! -name bsn-allowlist.txt ! -name secret-allowlist.txt ! -name '*.pyc' ! -path '*/__pycache__/*' | LC_ALL=C sort | while read -r f; do
   printf '%s\n' "$f"; shasum -a 256 "$f" | cut -d' ' -f1
 done | shasum -a 256 | cut -d' ' -f1

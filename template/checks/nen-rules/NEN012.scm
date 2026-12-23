@@ -3,6 +3,9 @@
 ;; association that has a dossier entity at either end. That retrieve ignores the access rules, so a user reads dossiers
 ;; the rules hide. Turn on "Apply entity access", or keep the retrieve in a sub-microflow that is not callable and checks
 ;; the treatment relation itself (record why in checks/exceptions.tsv).
+;; Break-the-glass: a microflow with [BREAK-THE-GLASS] in its documentation is skipped only when it logs the access and
+;; takes a reason (nen-btg-status in _lib.scm); a marker without both is an error of its own, so the marker never
+;; silences the rule by itself. NEN027 lists every marked flow for review.
 ;; Service entry points (published REST, SOAP and OData microflows) are the same defect reached another way: NEN018.
 ;; CLI: allowedModuleRoles, applyEntityAccess, (descendants flow 'Microflows$DatabaseRetrieveSource /
 ;; 'Microflows$AssociationRetrieveSource); helpers nen-bypass? and nen-bypass-find in _lib.scm.
@@ -11,12 +14,21 @@
     (if (null? dossier) '()
         (nen-append-map
          (lambda (mf)
-           (let ((hit (and (pair? (property mf 'allowedModuleRoles '())) (nen-bypass-find mf dossier assocs table 3))))
-             (if hit
-                 (list (nen-finding "NEN012" 'error (qualified-name mf)
-                                    (string-append "callable by " (nen-roles-str (property mf 'allowedModuleRoles '()))
-                                                   " and retrieves dossier data without entity access"
-                                                   (if (eq? hit (qualified-name mf)) "" (string-append " in " (nen-str hit))))
-                                    "8.3"))
-                 '())))
+           (let* ((hit (and (pair? (property mf 'allowedModuleRoles '())) (nen-bypass-find mf dossier assocs table 3)))
+                  (btg (and hit (nen-btg-status mf table))))
+             (cond
+              ((not hit) '())
+              ((eq? btg 'accepted) '())
+              ((eq? btg 'bad)
+               (list (nen-finding "NEN012" 'error (qualified-name mf)
+                                  (string-append "break-the-glass marker without logging/reason: it retrieves dossier data "
+                                                 "without entity access, so it must call the inzage log (*Inzage*, *NEN7513* "
+                                                 "or *Log_*) and take a reden/reason/toelichting")
+                                  "8.3")))
+              (else
+               (list (nen-finding "NEN012" 'error (qualified-name mf)
+                                  (string-append "callable by " (nen-roles-str (property mf 'allowedModuleRoles '()))
+                                                 " and retrieves dossier data without entity access"
+                                                 (if (eq? hit (qualified-name mf)) "" (string-append " in " (nen-str hit))))
+                                  "8.3"))))))
          (nen-docs 'Microflow)))))

@@ -53,6 +53,16 @@
        (list-view logList (database-source Zorg.InzageLog)
          (dynamic-text logAantal "{1}" Zorg.InzageLog.Aantal)))))
 (allow! 'Zorg.InzageLog_Overview 'Zorg.Beheerder)
+;; Break-the-glass done right: marked [BREAK-THE-GLASS], takes a reason (Toelichting) and logs the inzage. It reads
+;; Patient without entity access (it must find a patient without a treatment relation); NEN012 accepts it, NEN027 warns.
+(create-microflow! 'Zorg
+  '(microflow ACT_Noodtoegang_Aanvragen
+     (parameter Toelichting String)
+     (1 retrieve Patienten (from Zorg.Patient))
+     (2 call Zorg.SUB_Patient_LogInzage (Patienten "$Patienten"))
+     (3 end)))
+(set-documentation! 'Zorg.ACT_Noodtoegang_Aanvragen "Noodtoegang zonder behandelrelatie. [BREAK-THE-GLASS]")
+(allow! 'Zorg.ACT_Noodtoegang_Aanvragen 'Zorg.Zorgverlener)
 ;; Published REST service with basic and session authentication (the default).
 (create-microflow! 'Zorg
   '(microflow PRS_Ping

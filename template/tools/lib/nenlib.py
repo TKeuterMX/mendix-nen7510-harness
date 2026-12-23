@@ -111,6 +111,50 @@ def parse_date(s):
         return None
 
 
+def parse_datetime(s):
+    """ISO-8601 date or datetime -> aware datetime (naive = UTC); None when empty or invalid."""
+    if not s:
+        return None
+    try:
+        d = _dt.datetime.fromisoformat(s.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return d if d.tzinfo else d.replace(tzinfo=_dt.timezone.utc)
+
+
+def agent_sessions(root=None, since=None, until=None):
+    """docs/agent-sessions/*.json (written by the SessionEnd hook) whose `ended` lies in (since, until].
+    Returns [(file name, dict, raw bytes)] sorted by `ended`. since/until: ISO strings or None."""
+    d = os.path.join(root or project_root(), "docs", "agent-sessions")
+    lo, hi = parse_datetime(since), parse_datetime(until)
+    out = []
+    if not os.path.isdir(d):
+        return out
+    for n in sorted(os.listdir(d)):
+        if not n.endswith(".json"):
+            continue
+        try:
+            raw = open(os.path.join(d, n), "rb").read()
+            data = json.loads(raw.decode("utf-8"))
+        except (OSError, ValueError):
+            continue
+        e = parse_datetime(data.get("ended") or "")
+        if not e or (lo and e <= lo) or (hi and e > hi):
+            continue
+        out.append((n, data, raw))
+    out.sort(key=lambda x: parse_datetime(x[1]["ended"]))
+    return out
+
+
+def session_totals(sessions):
+    models = sorted({m for _, s, _ in sessions for m in (s.get("models") or [])})
+    files = sorted({f for _, s, _ in sessions for f in (s.get("files_touched") or [])})
+    return {"sessions": len(sessions), "models": models,
+            "tool_calls": sum(sum((s.get("tool_counts") or {}).values()) for _, s, _ in sessions),
+            "files_touched": len(files), "denials": sum(int(s.get("denials") or 0) for _, s, _ in sessions),
+            "stop_hook_returns": sum(int(s.get("stop_hook_returns") or 0) for _, s, _ in sessions)}
+
+
 # --- git ---------------------------------------------------------------------------------------------------------
 
 def git(*args, root=None, check=True):
@@ -351,7 +395,7 @@ def list_releases(root=None):
         return out
     for v in os.listdir(d):
         rd = os.path.join(d, v)
-        if not os.path.isdir(rd):
+        if not os.path.isdir(rd) or v.startswith(("_", ".")):  # _current/ holds results for the next release
             continue
         man = None
         try:

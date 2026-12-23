@@ -9,14 +9,14 @@ A care professional sees a patient's data only while they have an active treatme
 ## Domain model (adapt names, keep the shape)
 - `Patient` (documentation contains `[NEN7513]`), and every entity that holds dossier content (`Notitie`, `Meting`, `Verwijzing` ...) linked to `Patient`, each marked `[NEN7513]`.
 - `Zorgverlener` linked 1-1 to `Administration.Account` (or your IdP user entity).
-- `Behandelrelatie`: `Patient` *-1, `Zorgverlener` *-1, `Start`, `Einde` (optional), `Actief` (calculated in a microflow that runs on change and nightly, or an XPath on dates).
+- `Behandelrelatie`: `Patient` *-1, `Zorgverlener` *-1, `Start`, `Einde` (optional). Decide "active" in the XPath on the dates, not with a stored `Actief` flag: a flag updated by a nightly job keeps access open for up to a day after the end date (found in testing).
 - `Noodtoegang` (skill `break-the-glass`).
 
 ## Access rules
 Rules add up: one read rule without XPath shows every row, whatever the other rules say. So each role gets exactly one read rule on a `[NEN7513]` entity, with this XPath (shown for `Patient`; for dossier entities prefix the path to `Patient`):
 
 ```
-[Zorg.Behandelrelatie_Patient/Zorg.Behandelrelatie[Actief = true()]
+[Zorg.Behandelrelatie_Patient/Zorg.Behandelrelatie[Start <= '[%CurrentDateTime%]' and (Einde = empty or Einde > '[%CurrentDateTime%]')]
    /Zorg.Behandelrelatie_Zorgverlener/Zorg.Zorgverlener
    /Zorg.Zorgverlener_Account = '[%CurrentUser%]']
 or
@@ -26,7 +26,7 @@ or
 
 - Grant write only on the members a role edits; create and delete only to roles that need them.
 - No role reads `Behandelrelatie` or `Noodtoegang` of others, except a privacy-officer role for review.
-- Index every attribute and association used in these XPaths (single-attribute index per attribute).
+- Index every attribute and association used in these XPaths (single-attribute index per attribute: `Start`, `Einde`, `VerlooptOp`).
 - Write the grants with the official CLI's security skill: `mendix skills show mendix-security` (`grant!`, `set-entity-access!`, `entity-access-view`). Read `entity-access-view` back after each change.
 
 ## App security

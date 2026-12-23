@@ -1,0 +1,8 @@
+{
+  "name": "acceptance-tests",
+  "private": true,
+  "description": "Acceptatietests (tools/acceptance). Versie vastgepind: wijzig alleen via een PR.",
+  "devDependencies": {
+    "playwright": "1.66.1"
+  }
+}

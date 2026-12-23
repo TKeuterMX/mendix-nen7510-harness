@@ -14,3 +14,28 @@ nen7510-checks:
   artifacts:
     when: always
     paths: [nen7510.sarif, nen7510.json]
+
+# Secret scan of the git history (NEN 7510 5.17, 8.9, 8.12): the official gitleaks image, pinned by version and digest.
+# Merge requests: every commit since the target branch; main: the full history. checks/check.sh (job above) also scans
+# the current files with checks/secret-scan.py. Accept an old, already rotated leak via its fingerprint in
+# .gitleaksignore (a CODEOWNER path). Make this job required too.
+nen7510-secrets:
+  image:
+    name: ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f
+    entrypoint: [""]
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  variables:
+    GIT_DEPTH: "0"
+  script:
+    - |
+      if [ -n "${CI_MERGE_REQUEST_DIFF_BASE_SHA:-}" ]; then
+        gitleaks git . --no-banner --redact --verbose --log-opts="$CI_MERGE_REQUEST_DIFF_BASE_SHA..$CI_COMMIT_SHA" \
+          --report-format sarif --report-path gitleaks.sarif
+      else
+        gitleaks git . --no-banner --redact --verbose --report-format sarif --report-path gitleaks.sarif
+      fi
+  artifacts:
+    when: always
+    paths: [gitleaks.sarif]

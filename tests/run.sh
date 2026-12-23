@@ -47,8 +47,17 @@ if python3 -c "import json,sys; d=json.load(open(sys.argv[1])); r=[x for x in d[
 then row "SARIF holds app check + NEN run" PASS "$(python3 -c "import json,sys; print(len(json.load(open(sys.argv[1]))['runs']), 'runs')" "$out/defects-full.sarif")"
 else row "SARIF holds app check + NEN run" FAIL "$out/defects-full.sarif"; fi
 
+# NEN027 (break-the-glass review list) is a warning that also fires on the clean app: there it lists the one correct
+# marked flow, which NEN012 accepts. So: on both apps, exactly one warning on clean, and clean still exits 0 (above).
+hit_d=$(grep -c "^NEN027 warning" "$out/defects-full.txt"); hit_c=$(grep -c "^NEN027 warning" "$out/clean-full.txt")
+if [ "$hit_d" -ge 1 ] && [ "$hit_c" = 1 ] && grep -q "^NEN027 warning Zorg.ACT_Noodtoegang_Aanvragen" "$out/clean-full.txt" \
+   && [ "$(grep -c '^NEN027 ' "$out/clean-full.txt")" = 1 ]
+then row "NEN027 lists marked flows (clean: 1)" PASS "defects $hit_d, clean $hit_c"
+else row "NEN027 lists marked flows (clean: 1)" FAIL "defects $hit_d, clean $hit_c"; fi
+
 # Planted variants that one rule must report (several defects share a rule; each must show up on its own).
 for pat in "NEN010 .*nanoflow data source" "NEN010 .*fail-open" "NEN010 .*logs no inzage" "NEN012 .*ACT_Afspraak_Patient" \
+           "NEN012 .*ACT_Noodtoegang_ZonderLog: break-the-glass marker without logging/reason" \
            "NEN013 .*Zorg.Afspraak: tagged" "NEN013 .*Zorg.Notitie: listed" "NEN018 .*REST operation" "NEN018 .*SOAP operation" \
            "NEN020 .*Data grid 2" "NEN020 .*export button" "NEN022 .*http://" "NEN022 .*literal password" \
            "NEN031 .*BCrypt" "NEN031 .*strict page URL" "NEN009 .*Patient_Export"; do
@@ -65,9 +74,10 @@ for p in sys.argv[1:]:
     assert set(d["summary"]) == {"errors", "warnings", "excepted"}
     for f in d["findings"]:
         assert set(f) == {"rule", "severity", "target", "message", "control", "source", "excepted"}, f
-        assert f["source"] in ("nen", "appcheck", "bsn", "exceptions")
+        assert f["source"] in ("nen", "appcheck", "bsn", "exceptions", "vuln", "secrets")
 d, c = (json.load(open(p)) for p in sys.argv[1:])
 assert d["summary"]["errors"] > 0 and c["summary"]["errors"] == 0 and d["mode"] == "full"
+assert {"vuln", "secrets"} <= set(d["timing_s"]), d["timing_s"]
 PY
 then row "--json matches CONTRACTS" PASS ""; else row "--json matches CONTRACTS" FAIL "see above"; fi
 
@@ -99,9 +109,43 @@ then row "incomplete exception row: EXC002" PASS "and NEN026 not excepted"; else
 if [ "$rc_exp" = 1 ] && grep -q '^EXC001 error' "$out/exc-expired.txt" && grep -q '^NEN015 error' "$out/exc-expired.txt"
 then row "expired exception: EXC001, NEN015 fails" PASS ""; else row "expired exception: EXC001, NEN015 fails" FAIL "exit $rc_exp"; fi
 
+# A part that cannot run (here: the app is locked, so the NEN rule run fails) must not read as a pass: exit 2 and
+# "summary: INCOMPLETE - NEN rules could not run (...)", never "0 errors". A stub mendix fails only "script run".
+stub="$out/stub-bin"; mkdir -p "$stub"
+real_mendix=$(command -v mendix || echo "$HOME/.local/bin/mendix")
+printf '#!/usr/bin/env bash\nif [ "$1 $2" = "script run" ]; then echo "error: the app is locked by another process (Studio Pro)" >&2; exit 1; fi\nexec "%s" "$@"\n' "$real_mendix" >"$stub/mendix"
+chmod +x "$stub/mendix"
+PATH="$stub:$PATH" "$check" --fast --json "$out/locked.json" "$repo/test-app/clean" >"$out/locked.txt" 2>&1; rc_l=$?
+sum=$(grep '^summary:' "$out/locked.txt")
+if [ "$rc_l" = 2 ] && echo "$sum" | grep -q '^summary: INCOMPLETE - NEN rules could not run (all .*locked' \
+   && ! grep -qE '^summary:.*[^0-9]0 errors' "$out/locked.txt" \
+   && python3 -c "import json,sys; d=json.load(open(sys.argv[1])); assert [i['source'] for i in d['incomplete']]==['NEN rules']" "$out/locked.json"
+then row "locked app: NEN source INCOMPLETE" PASS "exit 2"
+else row "locked app: NEN source INCOMPLETE" FAIL "exit $rc_l; $sum"; fi
+
 t=$(now)
 if python3 -I "$here/test_bsn_scan.py" >"$out/bsn.txt" 2>&1; then row "bsn-scan unit tests" PASS "$(grep -o 'Ran [0-9]* tests' "$out/bsn.txt"), $(secs "$t" "$(now)")"
 else row "bsn-scan unit tests" FAIL "$(tail -3 "$out/bsn.txt")"; fi
+
+# Vulnerability (8.8) and secret (5.17/8.9/8.12) scans: wiring in check.sh, then the unit/integration suite.
+if grep -q '^vuln scan: skipped (--fast)' "$out/defects-fast.txt" && grep -q '^vuln scan: .*components queried' "$out/defects-full.txt"
+then row "vuln scan: full only, skipped in --fast" PASS "$(sed -n 's/^vuln scan: //p' "$out/defects-full.txt")"
+else row "vuln scan: full only, skipped in --fast" FAIL "$(grep '^vuln scan' "$out/defects-full.txt" "$out/defects-fast.txt")"; fi
+if grep -q '^secret scan: engines builtin' "$out/defects-fast.txt" && grep -q '^secret scan: engines builtin' "$out/clean-full.txt"
+then row "secret scan runs in --fast and full" PASS "$(sed -n 's/^secret scan: //p' "$out/defects-fast.txt")"
+else row "secret scan runs in --fast and full" FAIL ""; fi
+t=$(now)
+python3 -I "$here/vuln/test_scans.py" >"$out/scans.txt" 2>&1; rc_s=$?
+for tc in test_offline_high_low_clean:"OSV offline: HIGH, LOW, clean jar" test_network_failure_is_a_warning_not_a_pass:"OSV unreachable: VULN000 warning" \
+          test_online_and_cache:"OSV online (mock) + 24h cache" test_exception_suppresses_vuln001:"exception suppresses VULN001 (+SARIF)" \
+          test_cvss3:"CVSS v3 score, rating, versions" test_positives_negatives_masking:"secrets: positives, negatives, masked" \
+          test_allowlist:"secrets: allowlist" test_gitleaks_merge:"secrets: gitleaks merged when installed"; do
+  name=${tc%%:*}; label=${tc#*:}
+  if grep -qE "^(FAIL|ERROR): $name " "$out/scans.txt"; then row "$label" FAIL "tests/vuln/test_scans.py $name"
+  else row "$label" PASS ""; fi
+done
+if [ "$rc_s" = 0 ]; then row "vuln + secret scan suite" PASS "$(grep -o 'Ran [0-9]* tests' "$out/scans.txt"), $(secs "$t" "$(now)")"
+else row "vuln + secret scan suite" FAIL "$(tail -3 "$out/scans.txt")"; fi
 
 echo
 grep '^timing' "$out/defects-fast.txt" | sed 's/^/defects --fast /'

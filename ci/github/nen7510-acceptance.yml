@@ -1,0 +1,74 @@
+# NEN 7510 acceptance tests (8.26, 8.29): build and start the app, run tests/acceptance/*.spec.js against it as
+# synthetic users, optionally run the OWASP ZAP baseline, and keep tests.json for the release evidence
+# (tools/evidence --tests tests.json, or download the artifact into docs/releases/_current/).
+#
+# Optional workflow: runs by hand (Actions > nen7510-acceptance > Run workflow) and on release tags. It needs no
+# secrets: test-user passwords are generated per run unless you set the repository secrets ACC_PW_* that
+# tests/acceptance/users.json names. Actions are pinned to commit SHAs, the Mendix CLI installer to a known hash,
+# Playwright to the version in tests/acceptance/package.json, ZAP to a version tag inside tools/acceptance.
+name: nen7510-acceptance
+on:
+  workflow_dispatch:
+    inputs:
+      zap:
+        description: "Also run the OWASP ZAP baseline (docker)"
+        type: boolean
+        default: true
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+env:
+  DENO_NO_UPDATE_CHECK: "1"
+  MENDIX_CLI_VERSION: "0.9.0-beta"
+  # sha256 of https://artifacts.rnd.mendix.com/mendix-cli/channels/install.sh (2026-12-22); same value as
+  # nen7510-checks.yml. When Mendix updates the installer, verify the new script and update both in a reviewed PR.
+  MENDIX_INSTALLER_SHA256: "3371db5b64480de77f4a8559a7bac98fa485723518bed8c2894cb90b4e10f023"
+  # Mendix version of the app (the MxBuild that `mendix toolchain download` fetches). Keep equal to the app's version.
+  MENDIX_VERSION: "11.18.0"
+  # JDK the app runs on (App settings > Runtime > Java version; 25 is what this harness was tested with on 11.18).
+  JAVA_VERSION: "25"
+jobs:
+  acceptance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
+        with:
+          distribution: temurin
+          java-version: ${{ env.JAVA_VERSION }}
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "22"
+      - name: Install the official Mendix CLI (pinned, verified)
+        run: |
+          curl -fsSL https://artifacts.rnd.mendix.com/mendix-cli/channels/install.sh -o /tmp/mx-install.sh
+          echo "$MENDIX_INSTALLER_SHA256  /tmp/mx-install.sh" | sha256sum -c -
+          sh /tmp/mx-install.sh --version "$MENDIX_CLI_VERSION"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: MxBuild via mendix toolchain (download checks its SHA-256)
+        run: |
+          mendix toolchain download "$MENDIX_VERSION"
+          mendix toolchain list
+      - name: Playwright (version from tests/acceptance/package.json) and Chromium
+        working-directory: tests/acceptance
+        run: |
+          npm install --no-audit --no-fund
+          npx playwright install --with-deps chromium
+      - name: Run the acceptance tests
+        env:
+          ACC_PW_ZORGVERLENER: ${{ secrets.ACC_PW_ZORGVERLENER }}
+          ACC_PW_ZORGVERLENER2: ${{ secrets.ACC_PW_ZORGVERLENER2 }}
+          ACC_PW_PRIVACY: ${{ secrets.ACC_PW_PRIVACY }}
+          ZAP: ${{ github.event_name == 'push' || inputs.zap }}
+        run: |
+          zap=""; [ "$ZAP" = "true" ] && zap="--zap"
+          bash tools/acceptance --app "$GITHUB_WORKSPACE" --out tests.json $zap
+      - name: Keep tests.json for the release evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: nen7510-acceptance
+          path: tests.json
+          if-no-files-found: warn

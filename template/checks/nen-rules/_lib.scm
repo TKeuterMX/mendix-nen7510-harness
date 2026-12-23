@@ -145,3 +145,30 @@
 ;; (Pages$XPathSourceBase) and the classic data grid's Pages$GridXPathSource, which is not a subtype of it.
 (define (nen-xpath-sources el)
   (append (descendants el 'Pages$XPathSourceBase) (descendants el 'Pages$GridXPathSource)))
+
+;; Break-the-glass (emergency access, skill break-the-glass). The microflow that grants emergency access must find a
+;; patient WITHOUT a treatment relationship, so it reads dossier data without entity access: exactly what NEN012/NEN018
+;; forbid. The escape is narrow and auditable: [BREAK-THE-GLASS] in the microflow's documentation, and the rules accept
+;; the marker only when the flow (a) logs the access (calls a flow or action named like Inzage, NEN7513 or Log_, itself
+;; or up to 3 levels down, as NEN010 detects it) and (b) takes a reason (a parameter or variable named like reden,
+;; reason or toelichting). A marker without both stays an NEN012 error; NEN027 lists every marked flow for review.
+(define nen-btg-marker "[BREAK-THE-GLASS]")
+(define nen-btg-log-words '("inzage" "nen7513" "log_"))
+(define nen-btg-reason-words '("reden" "reason" "toelichting"))
+
+(define (nen-btg-marked? flow) (nen-has? (property flow 'documentation "") nen-btg-marker))
+
+;; Names of a flow's parameters and created variables.
+(define (nen-flow-variable-names flow)
+  (append (map (lambda (p) (property p 'name "")) (descendants flow 'Microflows$MicroflowParameterObject))
+          (map (lambda (v) (property v 'variableName "")) (descendants flow 'Microflows$CreateVariableAction))))
+
+;; Does a marked flow meet both conditions (logs the access, takes a reason)?
+(define (nen-btg-ok? flow table)
+  (and (nen-calls-word? flow nen-btg-log-words table 3)
+       (let loop ((ns (nen-flow-variable-names flow)))
+         (cond ((null? ns) #f) ((nen-any-word? (car ns) nen-btg-reason-words) #t) (else (loop (cdr ns)))))))
+
+;; 'accepted (marked and both conditions met), 'bad (marked without them) or #f (not marked).
+(define (nen-btg-status flow table)
+  (cond ((not (nen-btg-marked? flow)) #f) ((nen-btg-ok? flow table) 'accepted) (else 'bad)))

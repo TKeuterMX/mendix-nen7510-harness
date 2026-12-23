@@ -14,6 +14,7 @@ on:
 permissions:
   contents: read
   security-events: write
+  pull-requests: read # gitleaks-action lists the commits of the pull request
 env:
   DENO_NO_UPDATE_CHECK: "1"
   MENDIX_CLI_VERSION: "0.9.0-beta"
@@ -28,6 +29,18 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
+      - name: Secret scan of the git history (gitleaks, pinned)
+        # NEN 7510 5.17, 8.9, 8.12. Scans every commit of the pull request (on main: the pushed commits); checks/check.sh
+        # also scans the current files with checks/secret-scan.py. Repositories of a GitHub organisation need a free
+        # gitleaks-action licence key in the secret GITLEAKS_LICENSE (https://gitleaks.io); personal accounts do not.
+        # Accept an old, already rotated leak with its fingerprint in .gitleaksignore (a CODEOWNER path).
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_LICENSE: ${{ secrets.GITLEAKS_LICENSE }}
+          GITLEAKS_VERSION: "8.30.1"
+          GITLEAKS_ENABLE_UPLOAD_ARTIFACT: "false"
+          GITLEAKS_ENABLE_COMMENTS: "false"
       - name: Install the official Mendix CLI (pinned, verified)
         run: |
           curl -fsSL https://artifacts.rnd.mendix.com/mendix-cli/channels/install.sh -o /tmp/mx-install.sh
@@ -45,8 +58,8 @@ jobs:
             exit 1
           fi
           cp -R /tmp/harness/template/checks /tmp/checks
-          cp checks/exceptions.tsv checks/dossier-entities.txt /tmp/checks/ 2>/dev/null || true
-      - name: Run the NEN 7510 checks (harness copy)
+          for f in exceptions.tsv dossier-entities.txt bsn-allowlist.txt secret-allowlist.txt; do [ -f "checks/$f" ] && cp "checks/$f" /tmp/checks/; done; true
+      - name: Run the NEN 7510 checks (harness copy; includes the OSV vulnerability scan and the secret scan)
         run: bash /tmp/checks/check.sh --sarif nen7510.sarif --json nen7510.json "$GITHUB_WORKSPACE"
       - name: Upload findings to code scanning
         if: always()

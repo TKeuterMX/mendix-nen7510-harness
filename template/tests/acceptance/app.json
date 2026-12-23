@@ -1,0 +1,8 @@
+{
+  "_comment": "VOORBEELD - pas aan. Wat de voorbeeldspecs over de app weten: pagina-URL's, teksten en de testpatienten uit seed.scm.",
+  "pages": {"patients": "/p/patienten", "patientDetail": "/p/patient/{id}", "inzageLog": "/p/inzagelog"},
+  "patients": {"withRelation": "Jan Testpatient", "withoutRelation": "Piet Geenrelatie"},
+  "inzageLogUser": "privacy",
+  "noodtoegang": {"menu": "Noodtoegang", "bsnLabel": "BSN", "reasonLabel": "Reden", "button": "Toegang aanvragen",
+                  "refusedText": "Geef een reden op", "grantedText": "Noodtoegang geregistreerd"}
+}

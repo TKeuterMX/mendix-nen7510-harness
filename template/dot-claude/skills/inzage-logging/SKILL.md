@@ -13,7 +13,9 @@ NEN 7513 requires a record of every access to a patient's data: viewing, searchi
 4. A service that sends patient data calls `NEN7513InzageLog.Log_Uitwisseling` with the receiving party and trace id.
 5. Logging happens in microflows only, never in nanoflows or JavaScript: the client could skip it.
 
-Until the module is installed, model the event yourself with these fields (NEN 7513 mandatory fields): event code (access / search / exchange), action code (read, create, update, delete), date and time, user id, user role, patient identifier type and identifier, authorisation protocol, source system; and when they apply: treatment-relationship protocol, consent profile, responsible user, search query.
+Install the module first if the app does not have it: the harness put the package in `vendor/modules/NEN7513InzageLog.mpk`; import it with the official CLI (`mendix skills show mendix-modules`, `import-module!`), then give the privacy-officer user role the module roles `Reviewer` and `Auditor`. Its README lists the microflow parameters.
+
+If you cannot use the module, model the event yourself with these fields (NEN 7513 mandatory fields): event code (access / search / exchange), action code (read, create, update, delete), date and time, user id, user role, patient identifier type and identifier, authorisation protocol, source system; and when they apply: treatment-relationship protocol, consent profile, responsible user, search query.
 
 ## Where the log goes (keuzes.md, `log_store`)
 - `app-entity`: the module stores events append-only. No user role may write or delete them; only a privacy-officer role reads them.

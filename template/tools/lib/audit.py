@@ -1,6 +1,6 @@
 """tools/audit: answer an auditor's sampling questions from git history and docs/releases/ (no log store of its own).
 
-Subcommands: changes, ai, exceptions, releases, steekproef, verify. Run `tools/audit <subcommand> --help`.
+Subcommands: changes, ai, sessions, exceptions, releases, steekproef, verify. Run `tools/audit <subcommand> --help`.
 Exit 0 = ok; 1 = a FAIL found (steekproef, verify) or matching items exist where none should (exceptions --expired);
 2 = usage or tool error.
 """
@@ -211,14 +211,39 @@ def cmd_verify(a, root, choices):
     return 1 if bad else 0
 
 
+def cmd_sessions(a, root, choices):
+    since = a.since + "T00:00:00+00:00" if a.since and len(a.since) == 10 else a.since
+    until = a.until + "T23:59:59+00:00" if a.until and len(a.until) == 10 else a.until
+    ss = nl.agent_sessions(root, since=since, until=until)
+    rows = [{"file": n, "session_id": s.get("session_id"), "tool": s.get("tool"), "started": s.get("started"),
+             "ended": s.get("ended"), "models": s.get("models") or [], "turns": s.get("turns"),
+             "tool_calls": sum((s.get("tool_counts") or {}).values()), "files_touched": len(s.get("files_touched") or []),
+             "denials": s.get("denials") or 0, "stop_hook_returns": s.get("stop_hook_returns") or 0,
+             "git_head_end": s.get("git_head_end")} for n, s, _ in ss]
+    tot = nl.session_totals(ss)
+    if a.json:
+        out_json({"sessions": rows, "totals": tot})
+        return 0
+    print("AI-agentsessies%s: %d (bron docs/agent-sessions/)" % (" vanaf %s" % a.since if a.since else "", len(rows)))
+    for r in rows:
+        print("%-16s %-8s %-28s beurten %-4s tools %-5s bestanden %-4s weigeringen %-3s stop-hook %-3s head %s" % (
+            (r["ended"] or "")[:16], (r["session_id"] or "")[:8], ",".join(r["models"])[:28] or "-", r["turns"],
+            r["tool_calls"], r["files_touched"], r["denials"], r["stop_hook_returns"], (r["git_head_end"] or "-")[:10]))
+    print("Totaal: %d toolaanroepen, %d bestanden, %d weigeringen, %d stop-hook-terugmeldingen; modellen: %s" % (
+        tot["tool_calls"], tot["files_touched"], tot["denials"], tot["stop_hook_returns"], ", ".join(tot["models"]) or "-"))
+    return 0
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="tools/audit", description="Query git history and docs/releases/ the way a NEN "
-                                 "7510 auditor samples: changes, AI share, exceptions, releases, steekproef, verify.")
+                                 "7510 auditor samples: changes, AI share, agent sessions, exceptions, releases, steekproef, verify.")
     sub = ap.add_subparsers(dest="cmd", required=True)
     p = sub.add_parser("changes", help="changes to a path (glob) or to all critical paths, with reviewers")
     p.add_argument("--path", default="critical", help="glob like 'javasource/*', or 'critical' (REVIEW.md tier + model)")
     p.add_argument("--since"), p.add_argument("--until")
     p = sub.add_parser("ai", help="AI-assisted commits (Assisted-by or AI co-author) and their review count")
+    p.add_argument("--since"), p.add_argument("--until")
+    p = sub.add_parser("sessions", help="AI agent sessions recorded in docs/agent-sessions/ (SessionEnd hook)")
     p.add_argument("--since"), p.add_argument("--until")
     p = sub.add_parser("exceptions", help="rows of checks/exceptions.tsv (exit 1 with --expired when any expired)")
     p.add_argument("--expired", action="store_true")
@@ -239,7 +264,7 @@ def main(argv=None):
     if a.cmd in ("changes", "ai") and not nl.git_ok(root):
         nl.die("audit: %s is not a git repository" % root)
     choices = nl.read_choices(root)
-    return {"changes": cmd_changes, "ai": cmd_ai, "exceptions": cmd_exceptions, "releases": cmd_releases,
+    return {"changes": cmd_changes, "ai": cmd_ai, "sessions": cmd_sessions, "exceptions": cmd_exceptions, "releases": cmd_releases,
             "steekproef": cmd_steekproef, "verify": cmd_verify}[a.cmd](a, root, choices)
 
 

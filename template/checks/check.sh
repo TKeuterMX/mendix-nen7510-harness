@@ -3,18 +3,24 @@
 #
 #   checks/check.sh [--fast] [--sarif out.sarif] [--json out.json] [app-dir-or-mpr]
 #
-# Runs three parts and prints one line per finding, "CODE severity Location: message (control X)":
+# Runs five parts and prints one line per finding, "CODE severity Location: message (control X)":
 #   a. mendix app check with security recommendations (and Best Practice unless --fast). Errors fail; warnings show,
 #      except warnings in Marketplace modules (you do not own that code; errors there still fail).
 #   b. the NEN rules in checks/nen-rules/*.scm, as one read-only script run of the official Mendix CLI.
 #   c. checks/bsn-scan.py over the git-tracked files (real-looking BSNs).
-# --fast skips Best Practice and its warnings (pre-commit hook, under 2 minutes); CI runs without --fast.
+#   d. checks/vuln-scan.py: JARs, widgets and Marketplace modules against OSV (control 8.8). Full mode only.
+#      OSV unreachable (proxy) = warning VULN000, never a silent pass. NEN_OSV_OFFLINE=<dir> or NEN_OSV_URL=<url>
+#      point it at an OSV dump or mirror.
+#   e. checks/secret-scan.py over the git-tracked files (committed credentials; also gitleaks when installed).
+# --fast skips Best Practice and its warnings and the vulnerability scan (pre-commit hook, under 2 minutes);
+# CI runs without --fast.
 # --sarif writes one SARIF 2.1.0 file: the app check runs plus a run "nen7510-harness" with the NEN and BSN findings.
 # --json writes the machine-readable result of docs/CONTRACTS.md (findings, exceptions, timing).
 # checks/exceptions.tsv excepts accepted findings (reported, not failing; EXC001 expired, EXC002 incomplete row).
 # checks/dossier-entities.txt must list exactly the [NEN7513]-tagged entities (else NEN013).
 # A baseline checks/app-check-baseline.json (mendix app check --write-baseline) hides findings accepted before.
-# Exit 0 = no error findings, 1 = error findings, 2 = tool error (CLI missing, app unreadable, a rule broke).
+# Exit 0 = no error findings, 1 = error findings, 2 = tool error (CLI missing, app unreadable or locked, a rule broke);
+# on exit 2 the summary reads "summary: INCOMPLETE - <part> could not run (<reason>)", never a bare error count.
 # Only the official Mendix CLI (mendix, Mendix 11.12+) is used.
 set -u
 export DENO_NO_UPDATE_CHECK=1
@@ -26,7 +32,7 @@ while [ $# -gt 0 ]; do
     --fast) fast=1 ;;
     --sarif) shift; sarif="${1:-}" ;;
     --json) shift; json="${1:-}" ;;
-    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
     -*) echo "check.sh: unknown option $1" >&2; exit 2 ;;
     *) app="$1" ;;
   esac
@@ -48,6 +54,9 @@ case "$json" in ''|/*) ;; *) json="$PWD/$json" ;; esac
 work=$(mktemp -d "${TMPDIR:-/tmp}/nen-check.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 tool_error=0
+# A part that could not run is written to incomplete.txt ("source|reason"): report.py then prints
+# "summary: INCOMPLETE - ..." instead of an error count that would read as a pass.
+incomplete() { tool_error=1; printf '%s|%s\n' "$1" "$(printf '%s' "$2" | tr '\n|' '  ' | cut -c1-200)" >>"$work/incomplete.txt"; }
 t0=$(date +%s)
 
 # a. mendix app check
@@ -60,7 +69,8 @@ baseline=""
   >"$work/appcheck.txt" 2>&1
 rc=$?
 if [ "$rc" -gt 1 ]; then
-  echo "check.sh: mendix app check failed (exit $rc):" >&2; tail -5 "$work/appcheck.txt" >&2; tool_error=1
+  echo "check.sh: mendix app check failed (exit $rc):" >&2; tail -5 "$work/appcheck.txt" >&2
+  incomplete "app check" "exit $rc: $(grep -v '^[[:space:]]*$' "$work/appcheck.txt" | tail -1)"
 fi
 t1=$(date +%s)
 
@@ -84,23 +94,55 @@ rule_files=$(ls "$rules_dir"/NEN*.scm)
 if run_rules "$work/all.out" $rule_files && grep -q '"nen-rules-done"' "$work/all.out"; then
   grep -E '^"(NEN|#modules|#dossier)' "$work/all.out" >"$work/nen.txt"
 else
-  : >"$work/nen.txt"
+  : >"$work/nen.txt"; failed_rules=""; first_err=""
   for f in $rule_files; do
     if run_rules "$work/one.out" "$f" && grep -q '"nen-rules-done"' "$work/one.out"; then
       grep -E '^"(NEN|#modules|#dossier)' "$work/one.out" | sort -u >>"$work/nen.txt"
     else
-      echo "check.sh: rule $(basename "$f") failed:" >&2; head -5 "$work/one.out.err" "$work/one.out" >&2; tool_error=1
+      echo "check.sh: rule $(basename "$f") failed:" >&2; head -5 "$work/one.out.err" "$work/one.out" >&2
+      failed_rules="$failed_rules $(basename "$f" .scm)"
+      [ -n "$first_err" ] || first_err=$(cat "$work/one.out.err" "$work/one.out" | grep -v '^[[:space:]]*$' | head -1)
     fi
   done
+  if [ -n "$failed_rules" ]; then
+    n_failed=$(echo $failed_rules | wc -w | tr -d ' '); n_all=$(echo $rule_files | wc -w | tr -d ' ')
+    if [ "$n_failed" = "$n_all" ]; then incomplete "NEN rules" "all $n_all rules failed: $first_err"
+    else incomplete "NEN rules" "$n_failed of $n_all rules failed:$failed_rules: $first_err"; fi
+  fi
 fi
 t2=$(date +%s)
 
 # c. BSN scan
 python3 -I "$here/bsn-scan.py" --json "$root" >"$work/bsn.json"
-[ $? -gt 1 ] && { echo "check.sh: bsn-scan failed" >&2; echo '[]' >"$work/bsn.json"; tool_error=1; }
+[ $? -gt 1 ] && { echo "check.sh: bsn-scan failed" >&2; echo '[]' >"$work/bsn.json"; incomplete "BSN scan" "bsn-scan.py failed"; }
 t3=$(date +%s)
 
-echo "{\"appcheck\": $((t1 - t0)), \"nen\": $((t2 - t1)), \"bsn\": $((t3 - t2))}" >"$work/timing.json"
+# d. vulnerability scan (full mode only: it needs the network or an OSV dump)
+if [ "$fast" = 1 ]; then
+  echo '[]' >"$work/vuln.json"; vuln_note="skipped (--fast)"
+else
+  set -- --json --mpr "$mpr"
+  [ -n "${NEN_OSV_OFFLINE:-}" ] && set -- "$@" --offline "$NEN_OSV_OFFLINE"
+  [ -n "${NEN_OSV_URL:-}" ] && set -- "$@" --osv-url "$NEN_OSV_URL"
+  python3 -I "$here/vuln-scan.py" "$@" "$root" >"$work/vuln.json" 2>"$work/vuln.err"
+  [ $? -gt 1 ] && { echo "check.sh: vuln-scan failed:" >&2; tail -3 "$work/vuln.err" >&2; echo '[]' >"$work/vuln.json"
+                    incomplete "vuln scan" "$(tail -1 "$work/vuln.err")"; }
+  vuln_note=$(sed -n 's/^vuln-scan: //p' "$work/vuln.err" | tail -1)
+fi
+t4=$(date +%s)
+
+# e. secret scan
+python3 -I "$here/secret-scan.py" --json "$root" >"$work/secrets.json" 2>"$work/secrets.err"
+[ $? -gt 1 ] && { echo "check.sh: secret-scan failed:" >&2; tail -3 "$work/secrets.err" >&2; echo '[]' >"$work/secrets.json"
+                  incomplete "secret scan" "$(tail -1 "$work/secrets.err")"; }
+secrets_note=$(sed -n 's/^secret-scan: //p' "$work/secrets.err" | tail -1)
+t5=$(date +%s)
+
+if [ "$fast" = 1 ]; then
+  echo "{\"appcheck\": $((t1 - t0)), \"nen\": $((t2 - t1)), \"bsn\": $((t3 - t2)), \"secrets\": $((t5 - t4))}" >"$work/timing.json"
+else
+  echo "{\"appcheck\": $((t1 - t0)), \"nen\": $((t2 - t1)), \"bsn\": $((t3 - t2)), \"vuln\": $((t4 - t3)), \"secrets\": $((t5 - t4))}" >"$work/timing.json"
+fi
 version=""
 [ -f "$root/.nen7510-harness" ] && version=$(sed -n 's/^version=//p' "$root/.nen7510-harness" | head -1)
 [ -n "$version" ] || version=$(git -C "$here" describe --tags --always 2>/dev/null || echo dev)
@@ -111,7 +153,9 @@ set -- "$work" --root "$root" --mode "$mode"
 [ -n "$json" ] && set -- "$@" --json "$json"
 python3 -I "$here/report.py" "$@"
 rc=$?
-echo "timing: app check $((t1 - t0))s, NEN rules $((t2 - t1))s, BSN scan $((t3 - t2))s, total $((t3 - t0))s$([ "$fast" = 1 ] && echo ' (--fast)')"
+echo "vuln scan: $vuln_note"
+echo "secret scan: $secrets_note"
+echo "timing: app check $((t1 - t0))s, NEN rules $((t2 - t1))s, BSN scan $((t3 - t2))s, vuln scan $((t4 - t3))s, secret scan $((t5 - t4))s, total $((t5 - t0))s$([ "$fast" = 1 ] && echo ' (--fast)')"
 [ "$rc" -gt 1 ] && exit 2
 [ "$tool_error" = 1 ] && exit 2
 exit "$rc"

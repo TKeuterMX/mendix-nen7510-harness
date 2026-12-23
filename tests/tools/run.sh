@@ -100,10 +100,22 @@ cat >"$T/checks-bad.json" <<'EOF'
  "exceptions":[],"timing_s":{}}
 EOF
 echo '{"passed": 12, "failed": 0}' >"$T/tests.json"
+# Two agent sessions (SessionEnd hook format): one before v1.1.0, one between v1.1.0 and v1.2.0.
+mkdir -p "$P/docs/agent-sessions"
+cat >"$P/docs/agent-sessions/2026-12-05_aaaa1111.json" <<'EOF2'
+{"session_id":"aaaa1111-0000","tool":"claude-code","started":"2026-12-05T09:00:00+01:00","ended":"2026-12-05T10:30:00+01:00",
+ "models":["claude-opus-5-5"],"turns":12,"tool_counts":{"Bash":4,"Edit":3},"files_touched":["mprcontents/a.mxunit","docs/spec.md"],
+ "denials":1,"stop_hook_returns":2,"git_head_end":"abc123"}
+EOF2
+cat >"$P/docs/agent-sessions/2026-12-09_bbbb2222.json" <<'EOF2'
+{"session_id":"bbbb2222-0000","tool":"claude-code","started":"2026-12-09T09:00:00Z","ended":"2026-12-09T11:00:00Z",
+ "models":["claude-sonnet-5"],"turns":5,"tool_counts":{"Read":2},"files_touched":["javasource/zorg/A.java"],
+ "denials":0,"stop_hook_returns":0,"git_head_end":"def456"}
+EOF2
 
 printf '%-58s %s\n' TEST RESULT
 # --help on every tool
-for t in dossier evidence audit kwartaalrapport; do expect "$t --help" 0 "usage: tools/$t" -- "$P/tools/$t" --help; done
+for t in dossier evidence audit kwartaalrapport acceptance; do expect "$t --help" 0 "usage: tools/$t" -- "$P/tools/$t" --help; done
 
 # dossier
 expect "dossier writes the file" 0 "written docs/nen7510-ontwikkeldossier.md" -- "$P/tools/dossier"
@@ -129,6 +141,10 @@ has "evidence: PR #1 critical meets 2 reviewers" "$R/summary.md" "\| #1 \| .* \|
 has "evidence: role matrix not available recorded" "$R/summary.md" "Niet beschikbaar:.*--no-mendix"
 has "evidence: manifest lists tests.json" "$R/manifest.json" '"name": "tests.json"'
 has "evidence: .gitignore keeps zip out of git" "$R/.gitignore" "^evidence.zip$"
+has "evidence: summary shows acceptance tests (legacy count)" "$R/summary.md" "Status: \*\*geslaagd\*\*. Geslaagd: 12, gefaald: 0"
+has "evidence: summary agent-session table" "$R/summary.md" "^\| 1 \| claude-opus-5-5 \| 7 \| 2 \| 1 \| 2 \|$"
+if python3 -I -B -c 'import sys,zipfile; n=zipfile.ZipFile(sys.argv[1]).namelist(); sys.exit(0 if "agent-sessions/2026-12-05_aaaa1111.json" in n and "agent-sessions/2026-12-09_bbbb2222.json" not in n else 1)' "$R/evidence.zip"
+then row "evidence: zip holds only the sessions of this release" PASS; else row "evidence: zip holds only the sessions of this release" FAIL; fi
 if python3 -I -B -c 'import json,sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); c=json.loads(z.read("changes.json")); a=[x for x in c["commits"] if x["assisted_by"]]; sys.exit(0 if a and a[0]["assisted_by"]==["claude-code claude-opus-5-5"] and "exceptions.tsv" in z.namelist() else 1)' "$R/evidence.zip"
 then row "evidence: changes.json carries Assisted-by trailer" PASS; else row "evidence: changes.json carries Assisted-by trailer" FAIL; fi
 expect "evidence refuses to overwrite" 2 "already exists" -- "$P/tools/evidence" v1.1.0 --no-mendix --checks-json "$T/checks-ok.json"
@@ -136,11 +152,25 @@ expect "evidence refuses to overwrite" 2 "already exists" -- "$P/tools/evidence"
 # evidence v1.2.0: no approver, failed checks -> written but exit 1
 export NEN7510_TODAY=2026-12-11
 GIT_COMMITTER_DATE="2026-12-11T12:00:00" g tag v1.2.0
-expect "evidence v1.2.0 incomplete (exit 1)" 1 "pack incomplete: goedkeurder ontbreekt.*checks: failed" -- \
+mkdir -p "$P/docs/releases/_current"
+cat >"$P/docs/releases/_current/tests.json" <<'EOF2'
+{"generated":"2026-12-11T10:00:00+00:00","app":"app","status":"failed","results":[
+ {"spec":"example-behandelrelatie.spec.js","test":"zonder behandelrelatie: niet via de directe URL","status":"failed","duration_ms":1700,"error":"\"Jan Testpatient\" is visible"},
+ {"spec":"example-noodtoegang.spec.js","test":"noodtoegang zonder reden wordt geweigerd","status":"passed","duration_ms":2000,"error":null},
+ {"spec":"zap-baseline","test":"CSP Header Not Set (10038)","status":"passed","duration_ms":0,"risk":"medium","error":"medium: 1"}],
+ "summary":{"passed":2,"failed":1,"skipped":0,"total":3,"zap":"uitgevoerd"},
+ "zap":{"status":"uitgevoerd","high":0,"medium":1,"low":0,"info":0}}
+EOF2
+expect "evidence v1.2.0 incomplete (exit 1)" 1 "pack incomplete: goedkeurder ontbreekt.*checks: failed.*acceptatietests: failed" -- \
   "$P/tools/evidence" v1.2.0 --target acceptatie --rollback "redeploy v1.1.0" --checks-json "$T/checks-bad.json" --no-mendix </dev/null
 has "evidence: missing approver flagged in summary" "$P/docs/releases/v1.2.0/summary.md" "Goedgekeurd door \| \*\*ONTBREEKT\*\*"
 has "evidence: default --since = previous tag" "$P/docs/releases/v1.2.0/summary.md" "Vorige release: \`v1.1.0\`"
 has "evidence: PR #3 critical with 1 reviewer flagged" "$P/docs/releases/v1.2.0/summary.md" "\| #3 \| .* \| critical \| carol \| 2 \| \*\*nee\*\* \|"
+has "evidence: picks up docs/releases/_current/tests.json" "$P/docs/releases/v1.2.0/summary.md" "Status: \*\*niet geslaagd\*\*. Geslaagd: 2, gefaald: 1"
+has "evidence: summary lists the failed acceptance test" "$P/docs/releases/v1.2.0/summary.md" "\| example-behandelrelatie.spec.js \| zonder behandelrelatie: niet via de directe URL \|"
+has "evidence: summary shows ZAP counts" "$P/docs/releases/v1.2.0/summary.md" "OWASP ZAP baseline: uitgevoerd \(hoog 0, middel 1, laag 0, info 0\)"
+has "evidence: v1.2.0 session table (second session only)" "$P/docs/releases/v1.2.0/summary.md" "^\| 1 \| claude-sonnet-5 \| 2 \| 1 \| 0 \| 0 \|$"
+has "evidence: manifest records test status" "$P/docs/releases/v1.2.0/manifest.json" '"status": "failed"'
 
 # evidence when checks/check.sh is absent or fails (no app): recorded, exit 1
 export NEN7510_TODAY=2026-12-12
@@ -192,6 +222,10 @@ expect "audit exceptions lists all" 0 "Alle uitzonderingen .*: 2" -- "$P/tools/a
 NEN7510_TODAY=2027-01-15 expect "audit exceptions --expired exits 1" 1 "NEN002 .*VERLOPEN" -- "$P/tools/audit" exceptions --expired
 NEN7510_TODAY=2026-12-15 expect "audit exceptions --expired none: exit 0" 0 "Verlopen uitzonderingen .*: 0" -- "$P/tools/audit" exceptions --expired
 expect "audit releases lists 4 with status" 0 "v1.2.0 .*checks failed .*goedkeurder ONTBREEKT" -- "$P/tools/audit" releases --since 2026-12-01
+expect "audit sessions lists both" 0 "AI-agentsessies vanaf 2026-12-01: 2" -- "$P/tools/audit" sessions --since 2026-12-01
+expect "audit sessions --since filters" 0 "Totaal: 2 toolaanroepen, 1 bestanden" -- "$P/tools/audit" sessions --since 2026-12-06
+expect "audit sessions --json" 0 '"session_id": "aaaa1111-0000"' -- "$P/tools/audit" sessions --json
+expect "evidence refuses version _current" 2 "version may hold" -- "$P/tools/evidence" _current --no-mendix
 expect "audit releases --json" 0 '"version": "v1.1.0"' -- "$P/tools/audit" releases --json
 
 # steekproef

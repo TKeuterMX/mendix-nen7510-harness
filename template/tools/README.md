@@ -1,6 +1,6 @@
 # Demonstrability tools (aantoonbaarheid)
 
-Four command-line tools that let the team answer a NEN 7510 auditor. Auditors test four things; each tool covers one:
+Command-line tools that let the team answer a NEN 7510 auditor. Auditors test four things; each of the first four tools covers one, and `tools/acceptance` produces the test evidence (8.29) they take in:
 
 | Auditor tests | Question | Tool | Output |
 |---|---|---|---|
@@ -29,9 +29,23 @@ tools/evidence v1.4.0 --approver @po --target "Mendix Cloud productie" --rollbac
 
 - Writes `docs/releases/<version>/summary.md` and `manifest.json` (commit these) and `evidence.zip` (attach it to the release; a `.gitignore` next to it keeps it out of git).
 - The zip holds `checks.json` + `checks.sarif` (runs `checks/check.sh --json --sarif`, or reuses `--checks-json/--checks-sarif` from CI; a failed or missing run is recorded as "niet uitgevoerd"), `changes.json` (commits since the previous tag: authors, `Assisted-by` trailers and AI co-authors, merges, tier, PRs with approvers), `role-matrix.json` + `role-matrix-diff.md` (security level, user roles, entity access per module role, via a read-only `mendix script run` of `lib/inventory.scm`; diffed against the previous release's zip), `sbom.json` (CycloneDX 1.5: `userlib/*.jar`, `widgets/*.mpk` with sha256, modules with Marketplace versions), `components.md`, `exceptions.tsv`, `keuzes.md`, `tests.json` (`--tests` or `tests/results.json`), `release.json` (approver, target, rollback; asked on a terminal when not passed).
+- Acceptance tests: `tests.json` from `--tests`, else `docs/releases/_current/tests.json` (written by `tools/acceptance`), else `tests/results.json`. `summary.md` shows passed/failed/skipped, the failed tests and the ZAP counts; failed or not-run tests make the pack incomplete (exit 1). No tests.json = "niet aangeleverd", not incomplete.
+- Agent sessions: every `docs/agent-sessions/*.json` (SessionEnd hook) whose `ended` lies after the previous release tag goes into the zip under `agent-sessions/`, with a totals table in `summary.md` (sessions, models, tool calls, files touched, denials, Stop-hook returns).
 - `manifest.json` lists the sha256 of every file in the zip and of the zip itself; `summary.md` states the sha256 of the zip and of `manifest.json`. A change to any of them is detectable.
 - Exit 0 = complete; 1 = written but incomplete (no approver, target or rollback plan; checks failed or not run); 2 = error.
 - Previous role matrix: `docs/releases/<prev>/evidence.zip` if present locally, `--previous-zip`, or `gh release download` on GitHub. Without it the diff says "nulmeting".
+
+## `tools/acceptance [--app <dir>] [--port N] [--keep-running] [--zap] [--out <file>]`
+Runs `tests/acceptance/*.spec.js` against the real app (8.26, 8.29) and writes `tests.json` (default `docs/releases/_current/tests.json`): `{generated, app, status, url, runner, results: [{spec, test, status: passed|failed|skipped, duration_ms, error}], zap, summary}`.
+
+1. Copies the app to a temporary folder and applies an overlay to that copy only (`mendix script run`): the users in `tests/acceptance/users.json` become demo users, `tests/acceptance/seed.scm` adds synthetic data through an after-startup microflow. The model in git never changes, so no test code reaches production.
+2. Builds a portable package (`mendix app build`) and starts it with `bin/start` on free ports (`mendix app run` has no port option); waits for the runtime.
+3. Sets each test user's password through the runtime admin API (`update_admin_user`) from the environment variable `users.json` names; unset = random, for that run only.
+4. Runs the specs: Node test runner + `playwright` library, or `npx playwright test` for specs that import `@playwright/test`. Installs Playwright from `tests/acceptance/package.json` when missing.
+5. `--zap`: OWASP ZAP baseline (`ghcr.io/zaproxy/zaproxy:2.17.0`, unauthenticated spider + passive scan). Alerts become results; high risk = failed. Without docker: `"zap": {"status": "niet uitgevoerd"}` and exit 1, never a silent pass.
+6. Stops the app it started (admin `shutdown`, then its process group), unless `--keep-running`.
+
+Exit 0 = all passed; 1 = a test failed or ZAP was asked and did not run; 2 = could not run (tests.json says "niet uitgevoerd" with the reason). Needs the official Mendix CLI with the app's toolchain, a JDK (`JAVA_HOME`, else `/usr/libexec/java_home -v 21+`), Node 20+; docker for `--zap`. Logs of a failed run stay in the temporary folder it prints.
 
 ## `tools/audit`
 Answers sampling questions over git and `docs/releases/`. Every subcommand has `--help` and `--json`.
@@ -40,6 +54,7 @@ Answers sampling questions over git and `docs/releases/`. Every subcommand has `
 |---|---|
 | `changes --path critical\|<glob> --since --until` | Who changed security-relevant parts, and who reviewed it? Critical = REVIEW.md tier critical (`keuzes.md`, `REVIEW.md`, `AGENTS.md`, `.claude/`, `checks/`, `tools/`, `tests/acceptance/`, CI files, `javasource/`, `javascriptsource/`) plus model changes (`*.mpr`, `mprcontents/`). Flags `TEKORT` when a change has fewer reviewers than its tier needs (critical 2, routine 1). |
 | `ai --since` | Which changes were AI-assisted, and were they reviewed? |
+| `sessions --since --until` | Which AI agent sessions ran, with which models, how many tool calls, files touched and denials? (`docs/agent-sessions/`) |
 | `exceptions [--expired]` | Which findings are accepted, by whom, until when? `--expired` exits 1 when any expired. |
 | `releases --since` | Which releases went out, with check status, approver and evidence hash? |
 | `steekproef --period <from>..<to> --n 5 [--seed N]` | Draws N random releases and checks each: summary and manifest present, hashes match, checks passed (or excepted), no expired exceptions, approver and rollback plan present. Prints PASS/FAIL per item and the seed, so the auditor can re-run the same sample. Exit 1 on any FAIL. |

@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
-"""Merge the three parts of check.sh into readable lines, and optionally one SARIF 2.1.0 file and one JSON file.
+"""Merge the parts of check.sh into readable lines, and optionally one SARIF 2.1.0 file and one JSON file.
 
 Usage: report.py <workdir> [--root app-root] [--mode fast|full] [--sarif out.sarif] [--json out.json]
 <workdir> holds appcheck.sarif (mendix app check), nen.txt (the rule run's show lines), bsn.json (bsn-scan.py) and
-optionally timing.json and version.txt. From <app-root>/checks it reads:
+optionally vuln.json (vuln-scan.py, full mode), secrets.json (secret-scan.py), timing.json, version.txt and
+incomplete.txt (one "source|reason" line per part that could not run). From <app-root>/checks it reads:
   exceptions.tsv         accepted findings (docs/CONTRACTS.md): reported with excepted: true, they do not fail the run.
                          An expired row is an EXC001 error, a row with an empty field an EXC002 error; neither excepts.
   dossier-entities.txt   must equal the set of [NEN7513]-tagged entities the rule run printed ("#dossier|..."):
                          every difference is an NEN013 error.
 Prints one line per finding: CODE severity Location: message (control X). Notes and info are left out.
-Exit 0 = no error (excepted ones do not count), 1 = at least one error finding, 2 = a part is missing or unreadable.
+Exit 0 = no error (excepted ones do not count), 1 = at least one error finding, 2 = a part is missing or unreadable,
+or a part could not run (incomplete.txt): then the summary says INCOMPLETE, never "0 errors", because the findings
+are partial and a count would read as a pass.
 """
 import datetime, json, os, sys
 
@@ -152,6 +155,10 @@ def rule_file(code):
         return NEN_RULES_URI + "NEN003-006.scm"
     if code.startswith("EXC"):
         return "checks/exceptions.tsv"
+    if code.startswith("VULN"):
+        return "checks/vuln-scan.py"
+    if code.startswith("SECR"):
+        return "checks/secret-scan.py"
     return NEN_RULES_URI + code + ".scm" if code.startswith("NEN") else "checks/bsn-scan.py"
 
 
@@ -185,7 +192,20 @@ def main(argv):
         nen, modules, tagged = load_nen(os.path.join(work, "nen.txt"))
         log, app = load_appcheck(os.path.join(work, "appcheck.sarif"), modules)
         bsn = json.load(open(os.path.join(work, "bsn.json"), encoding="utf-8"))
+        extra = []
+        for part, source in (("vuln.json", "vuln"), ("secrets.json", "secrets")):
+            p = os.path.join(work, part)
+            for x in (json.load(open(p, encoding="utf-8")) if os.path.exists(p) else []):
+                x["source"] = source
+                extra.append(x)
         valid, exc_rows, exc_findings = load_exceptions(root, today)
+        incomplete = []
+        ip = os.path.join(work, "incomplete.txt")
+        if os.path.exists(ip):
+            for line in open(ip, encoding="utf-8"):
+                if line.strip():
+                    src, _, why = line.strip().partition("|")
+                    incomplete.append({"source": src, "reason": why})
     except (OSError, ValueError) as e:
         sys.stderr.write("report: cannot read a part: %s\n" % e)
         return 2
@@ -194,7 +214,11 @@ def main(argv):
         b["source"] = "bsn"
     nen = nen + dossier_findings(root, tagged)
     order = {"error": 0, "warning": 1}
-    own = sorted(nen, key=lambda f: (f["code"], f["loc"])) + bsn
+    for x in extra:
+        x["loc"] = x.get("target") or "%s:%d" % (x["file"], x["line"])
+    vuln = [x for x in extra if x["source"] == "vuln"]
+    secrets = [x for x in extra if x["source"] == "secrets"]
+    own = sorted(nen, key=lambda f: (f["code"], f["loc"])) + bsn + secrets + vuln
     everything = sorted(app, key=lambda f: (order.get(f["severity"], 2), f["code"])) + own
     apply_exceptions(everything, valid)
     for f in exc_findings:
@@ -240,11 +264,18 @@ def main(argv):
                "findings": [{"rule": f["code"], "severity": f["severity"], "target": f["loc"], "message": f["message"],
                              "control": f["control"], "source": f["source"], "excepted": f["excepted"]}
                             for f in everything],
-               "exceptions": exc_rows, "timing_s": timing}
+               "exceptions": exc_rows, "timing_s": timing, "incomplete": incomplete}
         with open(json_out, "w", encoding="utf-8") as fh:
             json.dump(doc, fh, indent=1, ensure_ascii=False)
-    print("summary: %d errors, %d warnings, %d excepted (app check %d, NEN rules %d, BSN scan %d, exceptions %d)"
-          % (errors, warnings, excepted, len(app), len(nen), len(bsn), len(exc_findings)))
+    counts = ("%d errors, %d warnings, %d excepted (app check %d, NEN rules %d, BSN scan %d, secret scan %d, "
+              "vuln scan %d, exceptions %d)" % (errors, warnings, excepted, len(app), len(nen), len(bsn), len(secrets),
+                                                len(vuln), len(exc_findings)))
+    if incomplete:
+        print("summary: INCOMPLETE - %s; findings below are partial (%d listed, not a pass)"
+              % ("; ".join("%s could not run (%s)" % (i["source"], i["reason"] or "tool error") for i in incomplete),
+                 len(live)))
+        return 2
+    print("summary: " + counts)
     return 1 if errors else 0
 
 

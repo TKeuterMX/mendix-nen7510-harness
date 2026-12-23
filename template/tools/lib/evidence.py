@@ -310,6 +310,49 @@ def harness_version(root):
     return "onbekend"
 
 
+# --- acceptance tests (tools/acceptance) and agent sessions -----------------------------------------------------------
+
+def tests_source(root, a):
+    """--tests, else docs/releases/_current/tests.json (tools/acceptance), else tests/results.json (older layout)."""
+    if a.tests:
+        return a.tests
+    for rel in (os.path.join("docs", "releases", "_current", "tests.json"), os.path.join("tests", "results.json")):
+        p = os.path.join(root, rel)
+        if os.path.isfile(p):
+            return p
+    return None
+
+
+def tests_status(raw):
+    """Status of a tests.json: tools/acceptance format ({results, summary, zap}) or a bare {passed, failed} count."""
+    if raw is None:
+        return {"status": "niet aangeleverd"}
+    try:
+        d = json.loads(raw.decode("utf-8"))
+    except ValueError:
+        return {"status": "niet uitgevoerd", "reason": "tests.json is geen geldige JSON"}
+    s = d.get("summary") if isinstance(d.get("summary"), dict) else d
+    out = {"status": d.get("status"), "passed": s.get("passed"), "failed": s.get("failed"), "skipped": s.get("skipped", 0),
+           "generated": d.get("generated"), "zap": (d.get("zap") or {}).get("status") if isinstance(d.get("zap"), dict) else None,
+           "reason": d.get("reason")}
+    if out["status"] not in ("passed", "failed", "niet uitgevoerd"):
+        out["status"] = "niet uitgevoerd" if s.get("passed") is None else ("failed" if s.get("failed") else "passed")
+    if isinstance(d.get("zap"), dict) and d["zap"].get("status") == "uitgevoerd":
+        out["zap_counts"] = {k: d["zap"].get(k, 0) for k in ("high", "medium", "low", "info")}
+    out["failed_tests"] = [{"spec": r.get("spec"), "test": r.get("test"), "error": (r.get("error") or "").splitlines()[0][:200]
+                            if r.get("error") else ""} for r in d.get("results", []) if r.get("status") == "failed"][:20]
+    return out
+
+
+def tag_date(tag, root):
+    if not tag:
+        return None
+    try:
+        return nl.git("for-each-ref", "--format=%(creatordate:iso-strict)", "refs/tags/" + tag, root=root).strip() or None
+    except RuntimeError:
+        return None
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="tools/evidence", description="Build the NEN 7510 release evidence pack: "
                                  "docs/releases/<version>/summary.md, manifest.json and evidence.zip.")
@@ -328,7 +371,7 @@ def main(argv=None):
     root = nl.project_root()
     if not nl.git_ok(root):
         nl.die("evidence: %s is not a git repository" % root)
-    if not re.match(r"^[\w.\-+]+$", a.version):
+    if not re.match(r"^[\w.\-+]+$", a.version) or a.version.startswith("_"):
         nl.die("evidence: version may hold letters, digits, '.', '-', '_' and '+' only")
     rd = os.path.join(nl.releases_dir(root), a.version)
     if os.path.exists(os.path.join(rd, "manifest.json")) and not a.force:
@@ -365,10 +408,14 @@ def main(argv=None):
             p = os.path.join(root, src)
             files[name] = open(p, "rb").read() if os.path.isfile(p) else (
                 "# niet aanwezig: %s ontbreekt in het project\n" % src).encode("utf-8")
-        if a.tests:
-            files["tests.json"] = open(a.tests, "rb").read()
-        elif os.path.isfile(os.path.join(root, "tests", "results.json")):
-            files["tests.json"] = open(os.path.join(root, "tests", "results.json"), "rb").read()
+        tsrc = tests_source(root, a)
+        if tsrc:
+            files["tests.json"] = open(tsrc, "rb").read()
+        tstat = tests_status(files.get("tests.json"))
+        sessions = nl.agent_sessions(root, since=tag_date(prev, root), until=rel["generated"])
+        for n, _, raw in sessions:
+            files["agent-sessions/" + n] = raw
+        stot = nl.session_totals(sessions)
         names = sorted(files)
         buf = io.BytesIO()
         with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
@@ -388,7 +435,9 @@ def main(argv=None):
                     "checks": cstat, "role_matrix": {"status": rm["status"], "changes_since_previous": n_diff},
                     "changes": changes["stats"], "review_source": changes["review_source"],
                     "exceptions": {"active": sum(1 for e in (exc or []) if not e["expired"]), "expired": len(expired)},
-                    "complete": not missing and cstat["status"] == "passed"}
+                    "tests": {k: v for k, v in tstat.items() if k != "failed_tests"},
+                    "agent_sessions": stot,
+                    "complete": not missing and cstat["status"] == "passed" and tstat["status"] in ("passed", "niet aangeleverd")}
         os.makedirs(rd, exist_ok=True)
         man_bytes = jdump(manifest)
         with open(os.path.join(rd, "manifest.json"), "wb") as f:
@@ -398,13 +447,15 @@ def main(argv=None):
         nl.write_text(os.path.join(rd, ".gitignore"), "evidence.zip\n")
         nl.write_text(os.path.join(rd, "summary.md"),
                       summary(a.version, rel, prev, cstat, checks, rm, n_diff, changes, exc, inv, manifest,
-                              nl.sha256_bytes(man_bytes), missing, choices))
+                              nl.sha256_bytes(man_bytes), missing, choices, tstat, sessions, stot))
     finally:
         shutil.rmtree(work, ignore_errors=True)
     print("written %s/summary.md, manifest.json, evidence.zip (sha256 %s)" % (os.path.relpath(rd, root), zsha))
     problems = ["%s ontbreekt" % m for m in missing]
     if cstat["status"] != "passed":
         problems.append("checks: %s" % cstat["status"])
+    if tstat["status"] not in ("passed", "niet aangeleverd"):
+        problems.append("acceptatietests: %s" % tstat["status"])
     if problems:
         print("evidence: pack incomplete: " + "; ".join(problems), file=sys.stderr)
         return 1
@@ -415,7 +466,8 @@ def yn(v):
     return v if v else "**ONTBREEKT**"
 
 
-def summary(version, rel, prev, cstat, checks, rm, n_diff, ch, exc, inv, man, man_sha, missing, choices):
+def summary(version, rel, prev, cstat, checks, rm, n_diff, ch, exc, inv, man, man_sha, missing, choices,
+            tstat=None, sessions=(), stot=None):
     s = ch["stats"]
     L = ["# Releasebewijs %s\n" % version,
          "Gegenereerd door `tools/evidence` op %s, commit `%s`. Vorige release: %s.\n" % (
@@ -436,6 +488,23 @@ def summary(version, rel, prev, cstat, checks, rm, n_diff, ch, exc, inv, man, ma
             L.append("")
             L.append(nl.md_table(["Regel", "Doel", "Melding", "Maatregel"],
                                  [[f.get("rule"), f.get("target"), f.get("message"), f.get("control")] for f in errs[:20]]))
+    L.append("\n## Acceptatietests en DAST (8.29)\n")
+    tstat = tstat or {"status": "niet aangeleverd"}
+    if tstat["status"] == "niet aangeleverd":
+        L.append("Niet aangeleverd: geen `tests.json` (draai `tools/acceptance`, of geef `--tests`).")
+    elif tstat["status"] == "niet uitgevoerd" and tstat.get("passed") is None:
+        L.append("**Niet uitgevoerd:** %s." % (tstat.get("reason") or "onbekende reden"))
+    else:
+        L.append("Status: **%s**. Geslaagd: %s, gefaald: %s, overgeslagen: %s%s." % (
+            {"passed": "geslaagd", "failed": "niet geslaagd"}.get(tstat["status"], tstat["status"]), tstat.get("passed"),
+            tstat.get("failed"), tstat.get("skipped") or 0, ", gedraaid op %s" % tstat["generated"] if tstat.get("generated") else ""))
+        if tstat.get("zap"):
+            zc = tstat.get("zap_counts")
+            L.append("- OWASP ZAP baseline: %s%s." % (tstat["zap"], " (hoog %d, middel %d, laag %d, info %d)" % (
+                zc["high"], zc["medium"], zc["low"], zc["info"]) if zc else ""))
+        if tstat.get("failed_tests"):
+            L.append("")
+            L.append(nl.md_table(["Spec", "Test", "Fout"], [[t["spec"], t["test"], t["error"]] for t in tstat["failed_tests"]]))
     L.append("\n## Wijzigingen sinds de vorige release (8.25, 8.32)\n")
     L.append("- Commits: %d (waarvan %d met AI-ondersteuning, `Assisted-by`), merges: %d." % (s["commits"], s["ai_assisted"], s["merges"]))
     L.append("- Tier *critical*: %d commits, waarvan %d modelwijzigingen (.mpr/mprcontents)." % (s["critical"], s["model_changes"]))
@@ -447,6 +516,14 @@ def summary(version, rel, prev, cstat, checks, rm, n_diff, ch, exc, inv, man, ma
                              [["#%s" % p["number"] if p["number"] else p["merge_commit"][:8], p["title"], p["tier"],
                                ", ".join(p["approvers"]) or "-", p["required_reviewers"],
                                "ja" if p["meets_requirement"] else "**nee**"] for p in ch["pull_requests"]]))
+    L.append("\n## AI-agentsessies (8.25, 8.28)\n")
+    if not sessions:
+        L.append("Geen sessiebestanden in `docs/agent-sessions/` sinds de vorige release.")
+    else:
+        L.append(nl.md_table(["Sessies", "Modellen", "Toolaanroepen", "Bestanden aangeraakt", "Weigeringen", "Stop-hook terug"],
+                             [[stot["sessions"], ", ".join(stot["models"]) or "-", stot["tool_calls"], stot["files_touched"],
+                               stot["denials"], stot["stop_hook_returns"]]]))
+        L.append("\nDe sessiebestanden zitten in `evidence.zip` onder `agent-sessions/`.")
     L.append("\n## Rollen en toegang (8.2, 8.3)\n")
     if rm["status"] == "ok":
         L.append("Beveiligingsniveau: `%s`; anonieme rol: %s; %d gebruikersrollen; %d toegangsregels. Wijzigingen sinds "

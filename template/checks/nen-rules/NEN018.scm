@@ -3,6 +3,8 @@
 ;; published REST operation, a published SOAP operation, an OData "call a microflow to read" and an OData published
 ;; microflow. The caller's roles do not limit the retrieve, so an external caller gets every dossier. NEN012 covers
 ;; microflows called through allowed roles; this rule covers the same bypass reached through a service.
+;; Break-the-glass: an entry-point microflow marked [BREAK-THE-GLASS] that logs the access and takes a reason is
+;; skipped (nen-btg-status in _lib.scm); marked without both, it is still reported here.
 ;; CLI: Rest$PublishedRestServiceOperation.microflow, WebServices$PublishedOperation.microflow,
 ;; ODataPublish$CallMicroflowToRead.microflow, ODataPublish$PublishedMicroflow.microflow.
 (define (nen018-entry-points)
@@ -25,7 +27,8 @@
         (nen-append-map
          (lambda (ep)
            (let* ((mf (caddr ep)) (p (and mf (assq mf table)))
-                  (hit (and p (nen-bypass-find (cdr p) dossier assocs table 3))))
+                  (hit (and p (not (eq? (nen-btg-status (cdr p) table) 'accepted))
+                            (nen-bypass-find (cdr p) dossier assocs table 3))))
              (if hit
                  (list (nen-finding "NEN018" 'error (nen-str mf)
                                     (string-append (cadr ep) " of " (nen-str (qualified-name (car ep)))

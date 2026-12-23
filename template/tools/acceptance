@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Build and start the app (official Mendix CLI), create the synthetic test users, run tests/acceptance/*.spec.js and
+# write tests.json for tools/evidence. tools/acceptance --help. NEN 7510 8.26, 8.29.
+# Python 3 standard library only, run isolated (-I). Node.js 20+ for the specs. Bash 3.2 compatible.
+here=$(cd "$(dirname "$0")" && pwd)
+command -v python3 >/dev/null 2>&1 || { echo "acceptance: python3 is required" >&2; exit 2; }
+exec python3 -I "$here/lib/acceptance.py" "$@"

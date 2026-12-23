@@ -38,3 +38,19 @@ Each note names the failure it avoids.
 - `app-query` only works in the session that ran `start-app!`, not against an app started with `mendix app run`.
 - The CDN has no MxBuild 11.12 for osx-arm64: build and run an 11.18 copy; the module package itself stays 11.12.
 - Documentation text containing `[NEN7513]` makes the harness treat the entity as dossier data; describe the log module without that literal.
+
+## From the acceptance runner (2026-12-23)
+- A page URL with an object parameter needs `{Patient/Id}`, not `{Id}` (else CE5601).
+- `change-variable` on an object parameter fails with CE8408.
+- `mendix app run` has no port option: build a portable package (`mendix app build`) and start it with `bin/start` on a chosen port.
+- The runtime admin API `update_admin_user` sets any user's password (tests set passwords from env vars this way).
+- Demo users with `'generate` create users without a password in the model; only ever on a throwaway copy, never in the real app.
+
+## From the ZorgDemo integration test (2026-12-23)
+- Scripts cannot read the environment (MML1011), and `import-module!` paths resolve against the shell's working directory, not the .mpr: cd to the repo root first.
+- A one-to-one association to `Administration.Account` is refused (MML5008): use a reference owned by your own entity.
+- `div` returns a decimal: `toString(x div 12 + 1)` gave "1.08…" and silently left records unlinked; use `floor()`. `millisecondsBetween` is decimal too: wrap in `round()` (CE0844).
+- A data-source microflow that creates a non-persistent helper with entity access on disables every input when the role has no create right: keep such flows without entity access.
+- OQL `SELECT ID` comes back as `module$entity.ID`: alias it.
+- `mendix script repl` works as a test driver (each result ends with `step N |`; `MX_<Module>_<Constant>` env vars set constants). Scheduled events do not run locally: start them with `run-microflow!`.
+- While any session has the app open, opening a copy in another folder is refused: the lock follows the app, not the path.

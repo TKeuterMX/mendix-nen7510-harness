@@ -174,6 +174,15 @@
     (with root 'userRoles
       (map (lambda (ur) (if (equal? (property ur 'name) "Zorgverlener") (with ur 'manageAllRoles #t) ur))
            (part root 'userRoles)))))
+;; NEN012 + NEN027: a microflow marked [BREAK-THE-GLASS] that takes a reason but logs nothing: the marker alone must not
+;; silence NEN012 ("break-the-glass marker without logging/reason"); NEN027 lists it for review.
+(create-microflow! 'Zorg
+  '(microflow ACT_Noodtoegang_ZonderLog
+     (parameter Reden String)
+     (1 retrieve Patienten (from Zorg.Patient))
+     (2 end)))
+(set-documentation! 'Zorg.ACT_Noodtoegang_ZonderLog "Noodtoegang zonder behandelrelatie. [BREAK-THE-GLASS]")
+(allow! 'Zorg.ACT_Noodtoegang_ZonderLog 'Zorg.Zorgverlener)
 ;; NEN031: SHA256 password hashing and the strict page URL check off.
 (set-setting! 'hashAlgorithm 'SHA256)
 (transform! (car (documents 'ProjectSecurity)) (lambda (root) (with root 'strictPageUrlCheck #f)))
