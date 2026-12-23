@@ -70,7 +70,7 @@ Every part maps to a control, and the map says honestly how hard each guarantee 
 curl -fsSL https://artifacts.rnd.mendix.com/mendix-cli/channels/install.sh | sh -s -- --version 0.9.0-beta
 
 # 2. Get the harness
-git clone <this repository> ~/Mendix/nen7510-harness
+git clone https://github.com/TKeuterMX/mendix-nen7510-harness.git ~/Mendix/nen7510-harness
 
 # 3. Create an app (or use your existing 11.12+ app)
 mendix app create --target-version 11.18 --app-name ZorgApp --output-dir ~/work/zorg-app
