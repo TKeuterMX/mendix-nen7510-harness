@@ -1,0 +1,245 @@
+#!/usr/bin/env bash
+# Tests for the demonstrability tools (template/tools): dossier, evidence, audit, kwartaalrapport.
+# Builds a throw-away git repo with fake commits (some with Assisted-by trailers), merges with Reviewed-by trailers,
+# tags, fake check JSON and fake releases, then asserts exit codes, key output lines and tamper detection.
+# Needs only git, bash and python3. Optional: the official Mendix CLI + test-app/defects for the inventory test.
+#   tests/tools/run.sh        exit 0 = all pass
+set -u
+here=$(cd "$(dirname "$0")" && pwd)
+repo=$(cd "$here/../.." && pwd)
+fail=0; n=0
+row() { n=$((n+1)); printf '%-58s %s\n' "$1" "$2"; [ "$2" = PASS ] || [ "$2" = SKIP ] || fail=1; }
+# expect <name> <expected exit> <grep pattern or ''> -- command...
+expect() {
+  local name="$1" want="$2" pat="$3"; shift 4
+  local out rc; out=$("$@" 2>&1); rc=$?
+  if [ "$rc" != "$want" ]; then row "$name" FAIL; echo "    exit $rc, wanted $want; output:"; echo "$out" | head -15 | sed 's/^/    /'; return; fi
+  if [ -n "$pat" ] && ! echo "$out" | grep -Eq -- "$pat"; then row "$name" FAIL; echo "    missing /$pat/ in:"; echo "$out" | head -20 | sed 's/^/    /'; return; fi
+  row "$name" PASS
+}
+has() { # name file pattern
+  if grep -Eq -- "$3" "$2" 2>/dev/null; then row "$1" PASS; else row "$1" FAIL; echo "    /$3/ not in $2"; fi
+}
+
+T=$(mktemp -d "${TMPDIR:-/tmp}/nen-tools-test.XXXXXX"); trap '[ -n "${KEEP:-}" ] || rm -rf "$T"' EXIT
+P="$T/app"; mkdir -p "$P"
+cp -R "$repo/template/tools" "$P/tools"; rm -rf "$P/tools/lib/__pycache__"
+export NEN7510_PROJECT="$P" NEN7510_NO_GH=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+g() { git -C "$P" "$@"; }
+commit() { # date author message [file content]...
+  local d="$1" a="$2" m="$3"; shift 3
+  while [ $# -gt 1 ]; do mkdir -p "$P/$(dirname "$1")"; printf '%s\n' "$2" >>"$P/$1"; g add "$1"; shift 2; done
+  GIT_AUTHOR_DATE="$d" GIT_COMMITTER_DATE="$d" GIT_AUTHOR_NAME="$a" GIT_AUTHOR_EMAIL="$a@example.org" \
+    GIT_COMMITTER_NAME="$a" GIT_COMMITTER_EMAIL="$a@example.org" g commit -q -m "$m"
+}
+merge() { # date branch message
+  GIT_AUTHOR_DATE="$1" GIT_COMMITTER_DATE="$1" GIT_AUTHOR_NAME=lead GIT_AUTHOR_EMAIL=lead@example.org \
+    GIT_COMMITTER_NAME=lead GIT_COMMITTER_EMAIL=lead@example.org g merge -q --no-ff "$2" -m "$3"
+}
+g init -q -b main
+cat >"$P/.nen7510-choices" <<'EOF'
+ai_tool=claude-code
+model_access=enterprise-zdr
+hosting=mendix-cloud
+vcs_ci=gitlab
+log_store=advanced-audit-trail
+idp=entra-id
+anonymous=no
+review=claude-code-action
+qsm=yes
+profile=ziekenhuis
+owner_privacy=@privacy
+owner_security=@ciso
+owner_product=@po
+EOF
+printf '# Keuzes\n' >"$P/keuzes.md"
+printf 'rule\ttarget\treason\towner\tapproved_by\texpires\nNEN015\tZorg.Patient\tPrivacy officer leest voor logcontrole\t@privacy\t@ciso\t2027-06-30\nNEN002\tZorg.Oud\tTijdelijk\t@dev\t@ciso\t2026-12-20\n' \
+  >"$P/exceptions.tmp"
+commit "2026-12-01T10:00:00" alice "Initial harness" keuzes.md "x" .nen7510-choices "" tools/.keep ""
+mkdir -p "$P/checks"; mv "$P/exceptions.tmp" "$P/checks/exceptions.tsv"; g add checks; commit "2026-12-01T11:00:00" alice "Add exceptions"
+GIT_COMMITTER_DATE="2026-12-01T12:00:00" g tag v1.0.0
+# Feature 1: AI-assisted model change (critical), merged with two reviewers.
+g checkout -q -b feat1
+commit "2026-12-05T10:00:00" bob "Add patient access rule
+
+Assisted-by: claude-code claude-opus-5-5" mprcontents/a.mxunit "rule"
+commit "2026-12-05T11:00:00" bob "Page text" themesource/x.scss "c"
+g checkout -q main
+merge "2026-12-06T09:00:00" feat1 "Merge pull request #1 from team/feat1
+
+Reviewed-by: carol
+Reviewed-by: dave"
+# Feature 2: routine human change, merged with one reviewer.
+g checkout -q -b feat2
+commit "2026-12-07T10:00:00" carol "Layout tweak" themesource/y.scss "d"
+g checkout -q main
+merge "2026-12-08T09:00:00" feat2 "Merge pull request #2 from team/feat2
+
+Reviewed-by: bob"
+GIT_COMMITTER_DATE="2026-12-08T12:00:00" g tag v1.1.0
+# Feature 3: AI-assisted custom Java (critical) with only one reviewer.
+g checkout -q -b feat3
+commit "2026-12-10T10:00:00" bob "Custom Java action
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>" javasource/zorg/A.java "class A{}"
+g checkout -q main
+merge "2026-12-11T09:00:00" feat3 "Merge pull request #3 from team/feat3
+
+Reviewed-by: carol"
+
+cat >"$T/checks-ok.json" <<'EOF'
+{"harness_version":"test","app":".","generated":"2026-12-08T12:00:00Z","mode":"full",
+ "summary":{"errors":0,"warnings":2,"excepted":1},
+ "findings":[{"rule":"NEN015","severity":"error","target":"Zorg.Patient","message":"m","control":"8.3","source":"nen","excepted":true}],
+ "exceptions":[],"timing_s":{"appcheck":1,"nen":1,"bsn":0}}
+EOF
+cat >"$T/checks-bad.json" <<'EOF'
+{"harness_version":"test","app":".","generated":"2026-12-11T12:00:00Z","mode":"full",
+ "summary":{"errors":1,"warnings":0,"excepted":0},
+ "findings":[{"rule":"NEN002","severity":"error","target":"Zorg.Afspraak","message":"no row scoping","control":"8.3","source":"nen","excepted":false}],
+ "exceptions":[],"timing_s":{}}
+EOF
+echo '{"passed": 12, "failed": 0}' >"$T/tests.json"
+
+printf '%-58s %s\n' TEST RESULT
+# --help on every tool
+for t in dossier evidence audit kwartaalrapport; do expect "$t --help" 0 "usage: tools/$t" -- "$P/tools/$t" --help; done
+
+# dossier
+expect "dossier writes the file" 0 "written docs/nen7510-ontwikkeldossier.md" -- "$P/tools/dossier"
+D="$P/docs/nen7510-ontwikkeldossier.md"
+has "dossier: header says what stays with the ISMS" "$D" "Niet:.*ISMS van de organisatie"
+has "dossier: 5W+H for 8.32" "$D" "^### 8.32 Wijzigingsbeheer"
+has "dossier: wie filled from owners" "$D" "Privacy officer: @privacy"
+has "dossier: frequency from profile ziekenhuis" "$D" "dagelijks, binnen 1 werkdag na elke noodtoegang \(voorstel"
+has "dossier: SoA n.v.t. for physical (mendix-cloud)" "$D" "7.1-7.14 .*Deels n.v.t. .*n.v.t., omdat de app in Mendix Cloud draait"
+has "dossier: log_store note (Advanced Audit Trail)" "$D" "Advanced Audit Trail"
+has "dossier: QSM note" "$D" "QSM \(add-on"
+
+# evidence v1.1.0 (since v1.0.0): complete
+export NEN7510_TODAY=2026-12-08
+expect "evidence v1.1.0 complete (exit 0)" 0 "written docs/releases/v1.1.0/summary.md" -- \
+  "$P/tools/evidence" v1.1.0 --since v1.0.0 --approver @po --target "Mendix Cloud productie" \
+  --rollback "Vorige deployment terugzetten via Mendix Portal" --checks-json "$T/checks-ok.json" --tests "$T/tests.json" --no-mendix
+R="$P/docs/releases/v1.1.0"
+has "evidence: summary states zip hash" "$R/summary.md" "sha256 van evidence.zip: \`[0-9a-f]{64}\`"
+has "evidence: summary counts AI commits" "$R/summary.md" "Commits: 3 \(waarvan 1 met AI"
+has "evidence: summary review from trailers" "$R/summary.md" "Reviewed-by/Approved-by-trailers"
+has "evidence: PR #1 critical meets 2 reviewers" "$R/summary.md" "\| #1 \| .* \| critical \| carol, dave \| 2 \| ja \|"
+has "evidence: role matrix not available recorded" "$R/summary.md" "Niet beschikbaar:.*--no-mendix"
+has "evidence: manifest lists tests.json" "$R/manifest.json" '"name": "tests.json"'
+has "evidence: .gitignore keeps zip out of git" "$R/.gitignore" "^evidence.zip$"
+if python3 -I -B -c 'import json,sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); c=json.loads(z.read("changes.json")); a=[x for x in c["commits"] if x["assisted_by"]]; sys.exit(0 if a and a[0]["assisted_by"]==["claude-code claude-opus-5-5"] and "exceptions.tsv" in z.namelist() else 1)' "$R/evidence.zip"
+then row "evidence: changes.json carries Assisted-by trailer" PASS; else row "evidence: changes.json carries Assisted-by trailer" FAIL; fi
+expect "evidence refuses to overwrite" 2 "already exists" -- "$P/tools/evidence" v1.1.0 --no-mendix --checks-json "$T/checks-ok.json"
+
+# evidence v1.2.0: no approver, failed checks -> written but exit 1
+export NEN7510_TODAY=2026-12-11
+GIT_COMMITTER_DATE="2026-12-11T12:00:00" g tag v1.2.0
+expect "evidence v1.2.0 incomplete (exit 1)" 1 "pack incomplete: goedkeurder ontbreekt.*checks: failed" -- \
+  "$P/tools/evidence" v1.2.0 --target acceptatie --rollback "redeploy v1.1.0" --checks-json "$T/checks-bad.json" --no-mendix </dev/null
+has "evidence: missing approver flagged in summary" "$P/docs/releases/v1.2.0/summary.md" "Goedgekeurd door \| \*\*ONTBREEKT\*\*"
+has "evidence: default --since = previous tag" "$P/docs/releases/v1.2.0/summary.md" "Vorige release: \`v1.1.0\`"
+has "evidence: PR #3 critical with 1 reviewer flagged" "$P/docs/releases/v1.2.0/summary.md" "\| #3 \| .* \| critical \| carol \| 2 \| \*\*nee\*\* \|"
+
+# evidence when checks/check.sh is absent or fails (no app): recorded, exit 1
+export NEN7510_TODAY=2026-12-12
+expect "evidence without checks records 'niet uitgevoerd'" 1 "checks: niet uitgevoerd" -- \
+  "$P/tools/evidence" v1.2.1 --approver @po --target prod --rollback plan --no-mendix
+has "evidence: summary says checks not run" "$P/docs/releases/v1.2.1/summary.md" "Niet uitgevoerd:.*check.sh niet gevonden"
+mkdir -p "$P/checks"; printf '#!/usr/bin/env bash\necho "check.sh: no .mpr found" >&2; exit 2\n' >"$P/checks/check.sh"
+expect "evidence with failing check.sh records exit code" 1 "checks: niet uitgevoerd" -- \
+  "$P/tools/evidence" v1.2.2 --approver @po --target prod --rollback plan --no-mendix
+has "evidence: check.sh exit 2 recorded" "$P/docs/releases/v1.2.2/summary.md" "gaf geen JSON \(exit 2\)"
+rm "$P/checks/check.sh"
+
+# audit verify + tamper detection
+expect "audit verify v1.1.0 PASS" 0 "Verificatie v1.1.0: PASS" -- "$P/tools/audit" verify v1.1.0
+cp "$R/evidence.zip" "$T/orig.zip"
+python3 -I - "$R/evidence.zip" <<'EOF'
+import sys, zipfile, shutil
+src = sys.argv[1]; tmp = src + ".t"
+with zipfile.ZipFile(src) as zi, zipfile.ZipFile(tmp, "w") as zo:
+    for n in zi.namelist():
+        data = zi.read(n)
+        if n == "release.json":
+            data = data.replace(b"@po", b"@xx")
+        zo.writestr(n, data)
+shutil.move(tmp, src)
+EOF
+expect "audit verify detects tampered zip" 1 "FAIL hash evidence.zip = manifest.json" -- "$P/tools/audit" verify v1.1.0
+expect "audit verify names the changed file" 1 "release.json gewijzigd" -- "$P/tools/audit" verify v1.1.0
+cp "$T/orig.zip" "$R/evidence.zip"
+cp "$R/manifest.json" "$T/orig.manifest"
+sed -i.bak 's/"approver": "@po"/"approver": "@ceo"/' "$R/manifest.json"; rm -f "$R/manifest.json.bak"
+expect "audit verify detects tampered manifest" 1 "FAIL hash manifest.json = summary.md" -- "$P/tools/audit" verify v1.1.0
+cp "$T/orig.manifest" "$R/manifest.json"
+mv "$R/evidence.zip" "$T/moved.zip"
+expect "audit verify without zip warns" 0 "WARN evidence.zip hashcontrole" -- "$P/tools/audit" verify v1.1.0
+expect "audit verify --zip elsewhere" 0 "PASS hash van elk bestand" -- "$P/tools/audit" verify v1.1.0 --zip "$T/moved.zip"
+mv "$T/moved.zip" "$R/evidence.zip"
+
+# audit queries
+expect "audit changes critical lists the model change" 0 "bob .*AI .*carol, dave .*OK .*mprcontents/a.mxunit" -- \
+  "$P/tools/audit" changes --path critical --since 2026-12-02
+expect "audit changes flags Java with 1 reviewer" 0 "carol .*TEKORT .*javasource/zorg/A.java" -- \
+  "$P/tools/audit" changes --path 'javasource/*'
+expect "audit changes --until limits the window" 0 "Totaal: 1 wijzigingen" -- \
+  "$P/tools/audit" changes --path critical --since 2026-12-02 --until 2026-12-08
+expect "audit ai counts trailers and AI co-authors" 0 "AI-ondersteunde commits vanaf 2026-12-02: 2 van 4" -- \
+  "$P/tools/audit" ai --since 2026-12-02
+expect "audit exceptions lists all" 0 "Alle uitzonderingen .*: 2" -- "$P/tools/audit" exceptions
+NEN7510_TODAY=2027-01-15 expect "audit exceptions --expired exits 1" 1 "NEN002 .*VERLOPEN" -- "$P/tools/audit" exceptions --expired
+NEN7510_TODAY=2026-12-15 expect "audit exceptions --expired none: exit 0" 0 "Verlopen uitzonderingen .*: 0" -- "$P/tools/audit" exceptions --expired
+expect "audit releases lists 4 with status" 0 "v1.2.0 .*checks failed .*goedkeurder ONTBREEKT" -- "$P/tools/audit" releases --since 2026-12-01
+expect "audit releases --json" 0 '"version": "v1.1.0"' -- "$P/tools/audit" releases --json
+
+# steekproef
+expect "steekproef PASS on complete release" 0 "Resultaat: 1 PASS, 0 FAIL" -- \
+  "$P/tools/audit" steekproef --period 2026-12-08..2026-12-08 --n 5 --seed 7
+expect "steekproef FAIL on missing approver" 1 "FAIL goedkeurder vastgelegd +ontbreekt" -- \
+  "$P/tools/audit" steekproef --period 2026-12-11..2026-12-11 --n 1 --seed 7
+expect "steekproef over all releases fails overall" 1 "Resultaat: 1 PASS, 3 FAIL van 4" -- \
+  "$P/tools/audit" steekproef --period 2026-12-01..2026-12-31 --n 10 --seed 1
+s1=$("$P/tools/audit" steekproef --period 2026-12-01..2026-12-31 --n 2 --seed 42 2>&1 | grep -E '^v[0-9]' | tr '\n' ' ')
+s2=$("$P/tools/audit" steekproef --period 2026-12-01..2026-12-31 --n 2 --seed 42 2>&1 | grep -E '^v[0-9]' | tr '\n' ' ')
+[ -n "$s1" ] && [ "$s1" = "$s2" ] && row "steekproef is reproducible with --seed" PASS || row "steekproef is reproducible with --seed" FAIL
+
+# kwartaalrapport
+mkdir -p "$P/docs/logreview"
+cat >"$P/docs/logreview/2026-12.csv" <<'EOF'
+date,type,reviewer,outcome
+2026-12-02,noodtoegang,@privacy,ok
+2026-12-03,noodtoegang,@privacy,afwijking: geen reden ingevuld; actie VA-2
+2026-12-15,steekproef,@privacy,ok
+2026-12-20,uitzonderingen,@ciso,ok
+2026-09-30,steekproef,@privacy,ok
+EOF
+expect "kwartaalrapport --init creates verbeteracties" 0 "written docs/verbeteracties.md" -- "$P/tools/kwartaalrapport" --init
+printf '| VA-1 | 2026-11-01 | pentest | XSS in zoekveld oplossen | @dev | 2026-12-01 | open |\n| VA-2 | 2026-12-03 | logcontrole | Reden verplicht maken | @po | 2027-02-01 | bezig |\n| VA-0 | 2026-10-01 | audit | CODEOWNERS | @ciso | 2026-11-01 | gesloten |\n' >>"$P/docs/verbeteracties.md"
+NEN7510_TODAY=2026-12-23 expect "kwartaalrapport 2026Q4 writes the report" 0 "written docs/rapportages/2026Q4.md" -- \
+  "$P/tools/kwartaalrapport" --quarter 2026Q4
+K="$P/docs/rapportages/2026Q4.md"
+has "kwartaal: release count" "$K" "\| Releases \| 4 \(met volledig bewijs: 1\)"
+has "kwartaal: AI share" "$K" "Aandeel AI-ondersteund.*\| 2 \(33%\)"
+has "kwartaal: review coverage from trailers" "$K" "2 van 3 wijzigingsverzoeken hadden de vereiste reviewers"
+has "kwartaal: noodtoegang behind profile" "$K" "Controle noodtoegang .*\| 2 \| >= 60 \| 1 \| \*\*achter\*\*"
+has "kwartaal: Q3 row excluded from Q4" "$K" "Steekproef inzagelog .*\| 1 \| >= 3 \|"
+has "kwartaal: open actions with overdue" "$K" "Open: 2, waarvan over de deadline: 1"
+has "kwartaal: management review 9.3 section" "$K" "Directiebeoordeling \(NEN 7510-1 9.3\)"
+has "kwartaal: expired exception counted" "$K" "Verlopen op 2026-12-31: 1"
+expect "kwartaalrapport rejects bad quarter" 2 "2027Q1" -- "$P/tools/kwartaalrapport" --quarter 2027-1
+
+# Optional: model inventory with the official Mendix CLI on the defect fixture (read-only)
+if command -v mendix >/dev/null 2>&1 && [ -d "$repo/test-app/defects" ]; then
+  out=$(python3 -I -B -c 'import sys; sys.path.insert(0, sys.argv[1]); import evidence as e; i=e.mendix_inventory(sys.argv[2], False); print(i["status"], i.get("security_level"), i.get("mendix_version"), len(i["access"]), any(m["name"]=="Zorg" for m in i["modules"]), len(i["widgets"]), i.get("reason",""))' \
+    "$repo/template/tools/lib" "$repo/test-app/defects" 2>&1)
+  case "$out" in "ok prototype 11."*" True "*) row "inventory via mendix script run (test-app/defects)" PASS ;;
+    *) row "inventory via mendix script run (test-app/defects)" FAIL; echo "    $out" ;; esac
+else
+  row "inventory via mendix script run (no CLI or fixture)" SKIP
+fi
+
+echo
+[ "$fail" = 0 ] && echo "ALL $n TESTS PASS" || echo "SOME TESTS FAILED"
+exit "$fail"

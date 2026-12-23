@@ -1,0 +1,46 @@
+{
+  "_comment": "Frequencies per organisation profile (choice `profile` in .nen7510-choices). VOORSTEL: proposals, the organisation sets its own values in its ISMS. per_quarter = minimum number of times per quarter that tools/kwartaalrapport expects in docs/logreview/*.csv (type column); null = not counted there.",
+  "labels": {
+    "klein": "Kleine zorgorganisatie (bijv. huisartsenpraktijk, kleine ggz- of thuiszorgaanbieder)",
+    "middel": "Middelgrote zorgorganisatie (bijv. VVT, ggz-instelling, regionale zorggroep)",
+    "ziekenhuis": "Ziekenhuis of grote instelling (veel gebruikers, hoog risicoprofiel)"
+  },
+  "activities": {
+    "log_review_noodtoegang": {"name": "Controle noodtoegang (break-the-glass) in de inzagelog", "logtype": "noodtoegang", "owner": "owner_privacy", "control": "8.16"},
+    "log_review_steekproef": {"name": "Steekproef inzagelog op opvallende patronen (veel dossiers, VIP's, eigen familie)", "logtype": "steekproef", "owner": "owner_privacy", "control": "8.16"},
+    "access_recertification": {"name": "Hercertificering gebruikers en rollen", "logtype": "hercertificering", "owner": "owner_product", "control": "5.18, 8.2"},
+    "pentest": {"name": "Penetratietest (extern of intern, met rapport)", "logtype": "pentest", "owner": "owner_security", "control": "8.29"},
+    "restore_test": {"name": "Hersteltest (back-up terugzetten, RTO/RPO controleren)", "logtype": "hersteltest", "owner": "owner_product", "control": "8.13, 5.30"},
+    "management_review": {"name": "Directiebeoordeling (NEN 7510-1 9.3)", "logtype": "directiebeoordeling", "owner": "owner_management", "control": "NEN 7510-1 9.3"},
+    "exception_review": {"name": "Beoordeling uitzonderingen (checks/exceptions.tsv)", "logtype": "uitzonderingen", "owner": "owner_security", "control": "8.28, 8.32"}
+  },
+  "profiles": {
+    "klein": {
+      "log_review_noodtoegang": {"text": "wekelijks", "per_quarter": 12},
+      "log_review_steekproef": {"text": "per kwartaal", "per_quarter": 1},
+      "access_recertification": {"text": "halfjaarlijks", "per_quarter": null},
+      "pentest": {"text": "jaarlijks en na een grote wijziging", "per_quarter": null},
+      "restore_test": {"text": "jaarlijks", "per_quarter": null},
+      "management_review": {"text": "jaarlijks", "per_quarter": null},
+      "exception_review": {"text": "per kwartaal", "per_quarter": 1}
+    },
+    "middel": {
+      "log_review_noodtoegang": {"text": "elke werkdag (overzicht noodtoegang)", "per_quarter": 60},
+      "log_review_steekproef": {"text": "maandelijks", "per_quarter": 3},
+      "access_recertification": {"text": "per kwartaal voor kritieke rollen, halfjaarlijks voor de rest", "per_quarter": 1},
+      "pentest": {"text": "jaarlijks en na een grote wijziging", "per_quarter": null},
+      "restore_test": {"text": "halfjaarlijks", "per_quarter": null},
+      "management_review": {"text": "jaarlijks", "per_quarter": null},
+      "exception_review": {"text": "maandelijks", "per_quarter": 3}
+    },
+    "ziekenhuis": {
+      "log_review_noodtoegang": {"text": "dagelijks, binnen 1 werkdag na elke noodtoegang", "per_quarter": 60},
+      "log_review_steekproef": {"text": "maandelijks, plus gerichte controles op VIP-dossiers", "per_quarter": 3},
+      "access_recertification": {"text": "per kwartaal", "per_quarter": 1},
+      "pentest": {"text": "jaarlijks en voor elke release met wijzigingen in toegang, koppelingen of authenticatie", "per_quarter": null},
+      "restore_test": {"text": "per kwartaal", "per_quarter": 1},
+      "management_review": {"text": "halfjaarlijks", "per_quarter": null},
+      "exception_review": {"text": "maandelijks", "per_quarter": 3}
+    }
+  }
+}

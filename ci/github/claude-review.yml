@@ -1,0 +1,21 @@
+# A fresh agent reviews every pull request against REVIEW.md first (Anthropic: "a fresh agent finds the problems,
+# the agent working on the PR fixes them, your rules decide if the PR can merge"). People still approve and merge.
+# Needs the secret ANTHROPIC_API_KEY (or your gateway settings). Check your model-access choice in keuzes.md.
+name: claude-review
+on:
+  pull_request:
+    types: [opened, synchronize, ready_for_review]
+permissions:
+  contents: read
+  pull-requests: write
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1
+        with:
+          anthropic_api_key: ${{ secrets.ANTHROPIC_API_KEY }}
+          prompt: |
+            Review this pull request against REVIEW.md and AGENTS.md. Run a security review for changes
+            of tier critical. Report findings with module/document or file and line as evidence; at most five nits.

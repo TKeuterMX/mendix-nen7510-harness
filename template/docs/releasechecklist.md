@@ -1,0 +1,11 @@
+# Releasechecklist (NEN 7510 8.29, 8.32, 5.30)
+
+- [ ] Alle PR's in deze release hebben de vereiste reviews (REVIEW.md) en groene checks.
+- [ ] Acceptatietests gedraaid en geslaagd; resultaat in `tests.json`.
+- [ ] Geen verlopen uitzonderingen (`tools/audit exceptions --expired` is leeg).
+- [ ] Wijzigingen in rollen en toegang bekeken (`role-matrix-diff.md` in het releasebewijs).
+- [ ] Datamigraties: terugdraaibaar of hersteltest gedaan.
+- [ ] Terugdraaiplan vastgelegd.
+- [ ] Releasebewijs gemaakt: `tools/evidence <versie> --approver <naam> --target <omgeving> --rollback "<plan>"`.
+- [ ] `evidence.zip` als bijlage bij de release; `docs/releases/<versie>/` gecommit.
+- [ ] Deploy naar productie door een mens, na akkoord van de product owner.

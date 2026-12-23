@@ -1,0 +1,5 @@
+# Files bsn-scan.py and the bsn-guard hook skip, one path per line, relative to the project root.
+# Add a file only after a person checked that its 9-digit numbers are not real BSNs (NEN 7510 5.34).
+# Put who and why on a comment line above the path (a comment on the path line itself is not supported):
+# checked by <name>, <date>: order numbers, not BSNs
+# path/to/file.csv

@@ -1,0 +1,482 @@
+"""tools/evidence <version>: build the release evidence pack (docs/CONTRACTS.md, "Release evidence").
+
+Writes docs/releases/<version>/summary.md + manifest.json (committed) and docs/releases/<version>/evidence.zip (attach
+to the release; a .gitignore next to it keeps it out of git). Every file in the zip is hashed into manifest.json; the
+sha256 of evidence.zip and of manifest.json are stated in summary.md, so a later change to either is detectable.
+
+Only the official Mendix CLI (`mendix`) is used for the model, read-only (`mendix script run`, never save!).
+Exit 0 = pack complete, 1 = pack written but incomplete (approver or rollback plan missing, checks failed or not run),
+2 = usage or tool error.
+"""
+import argparse
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+sys.dont_write_bytecode = True  # keep tools/ clean (protected path, checked by hash)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import nenlib as nl  # noqa: E402
+
+LIB = os.path.dirname(os.path.abspath(__file__))
+FIXED_ZIP_TIME = (2020, 1, 1, 0, 0, 0)
+
+
+def jdump(o):
+    return (json.dumps(o, indent=2, ensure_ascii=False, sort_keys=False) + "\n").encode("utf-8")
+
+
+# --- checks ----------------------------------------------------------------------------------------------------------
+
+def run_checks(root, a, work):
+    """(checks dict, sarif bytes or None). Reuses --checks-json/--checks-sarif when given (CI already ran them)."""
+    if a.checks_json:
+        try:
+            data = json.loads(nl.read_text(a.checks_json) or "")
+        except ValueError:
+            return {"status": "niet uitgevoerd", "reason": "--checks-json is geen geldige JSON"}, None
+        sarif = open(a.checks_sarif, "rb").read() if a.checks_sarif and os.path.isfile(a.checks_sarif) else None
+        return data, sarif
+    script = os.path.join(root, "checks", "check.sh")
+    if not os.path.isfile(script):
+        return {"status": "niet uitgevoerd", "reason": "checks/check.sh niet gevonden"}, None
+    jf, sf = os.path.join(work, "checks.json"), os.path.join(work, "checks.sarif")
+    p = subprocess.run(["bash", script, "--json", jf, "--sarif", sf, root], capture_output=True, text=True)
+    sarif = open(sf, "rb").read() if os.path.isfile(sf) else None
+    if os.path.isfile(jf):
+        try:
+            data = json.loads(nl.read_text(jf))
+            data.setdefault("exit_code", p.returncode)
+            return data, sarif
+        except ValueError:
+            pass
+    tail = (p.stderr or p.stdout).strip().splitlines()[-5:]
+    return {"status": "niet uitgevoerd", "reason": "checks/check.sh gaf geen JSON (exit %d)" % p.returncode,
+            "exit_code": p.returncode, "output_tail": tail}, sarif
+
+
+def checks_status(data):
+    """'passed', 'failed' or 'niet uitgevoerd' plus counts."""
+    s = data.get("summary")
+    if not isinstance(s, dict):
+        return {"status": data.get("status", "niet uitgevoerd"), "errors": None, "warnings": None, "excepted": None,
+                "reason": data.get("reason")}
+    st = "passed" if (s.get("errors") or 0) == 0 and data.get("exit_code", 0) in (0, 1) else "failed"
+    if data.get("exit_code") == 2:
+        st = "failed"
+    return {"status": st, "errors": s.get("errors"), "warnings": s.get("warnings"), "excepted": s.get("excepted")}
+
+
+# --- model inventory (official Mendix CLI) ---------------------------------------------------------------------------
+
+def mendix_inventory(root, skip):
+    """Role matrix, modules, widgets and Mendix version via `mendix script run` (read-only)."""
+    if skip:
+        return {"status": "niet beschikbaar", "reason": "overgeslagen met --no-mendix"}
+    mprs = sorted(f for f in os.listdir(root) if f.endswith(".mpr"))
+    if not mprs:
+        return {"status": "niet beschikbaar", "reason": "geen app (.mpr) in de projectmap"}
+    mendix = shutil.which("mendix") or os.path.expanduser("~/.local/bin/mendix")
+    if not os.path.isfile(mendix):
+        return {"status": "niet beschikbaar", "reason": "officiële Mendix CLI 'mendix' niet geïnstalleerd"}
+    mpr = os.path.join(root, mprs[0])
+    script = nl.read_text(os.path.join(LIB, "inventory.scm"))
+    script += '\n(inv-line "mendix" (inv-assq-val \'version (cddr (app-version %s))))\n"inventory-done"\n' % json.dumps(mpr)
+    with tempfile.NamedTemporaryFile("w", suffix=".scm", delete=False) as f:
+        f.write(script)
+        sp = f.name
+    try:
+        env = dict(os.environ, DENO_NO_UPDATE_CHECK="1")
+        p = subprocess.run([mendix, "script", "run", mpr, sp, "--lines-only", "--value", "--output-limit", "20000000",
+                            "--time", "600", "--fuel", "1000000000"], capture_output=True, text=True, env=env)
+    finally:
+        os.unlink(sp)
+    if p.returncode != 0 or '"inventory-done"' not in p.stdout:
+        return {"status": "niet beschikbaar", "reason": "mendix script run faalde (exit %d): %s" %
+                (p.returncode, " ".join((p.stderr or p.stdout).strip().splitlines()[-3:]))}
+    inv = {"status": "ok", "source": "mendix script run (read-only)", "mendix_version": None, "security_level": None,
+           "anonymous_role": None, "user_roles": {}, "access": [], "modules": [], "widgets": []}
+    for line in p.stdout.splitlines():
+        line = line.strip()
+        if not line.startswith('"NENINV|'):
+            continue
+        try:
+            s = json.loads(line)
+        except ValueError:
+            s = line.strip('"')
+        f = s.split("|")[1:]
+        kind = f[0]
+        if kind == "level":
+            inv["security_level"] = f[1]
+        elif kind == "anonymous":
+            inv["anonymous_role"] = f[1]
+        elif kind == "userrole":
+            inv["user_roles"][f[1]] = f[2].split() if len(f) > 2 else []
+        elif kind == "access":
+            inv["access"].append({"entity": f[1], "role": f[2], "rights": f[3].split(), "xpath": "|".join(f[4:])})
+        elif kind == "module":
+            inv["modules"].append({"name": f[1], "marketplace": f[2] == "true", "version": f[3] or None})
+        elif kind == "widget":
+            inv["widgets"].append({"id": f[1], "name": f[2], "version": f[3], "package": f[4] if len(f) > 4 else ""})
+        elif kind == "mendix":
+            inv["mendix_version"] = f[1]
+    return inv
+
+
+def role_matrix(inv):
+    if inv.get("status") != "ok":
+        return {"status": inv["status"], "reason": inv.get("reason")}
+    return {"status": "ok", "source": inv["source"], "mendix_version": inv["mendix_version"],
+            "security_level": inv["security_level"], "anonymous_role": inv["anonymous_role"],
+            "user_roles": inv["user_roles"], "access": inv["access"]}
+
+
+def access_key(r):
+    return "%s / %s" % (r["entity"], r["role"] or "(geen rol)")
+
+
+def role_matrix_diff(cur, prev, prev_name):
+    L = ["# Wijzigingen in rollen en toegang\n"]
+    if cur.get("status") != "ok":
+        L.append("Rolmatrix van deze release niet beschikbaar: %s. Leg de rolmatrix handmatig vast." % cur.get("reason"))
+        return "\n".join(L) + "\n", None
+    if prev is None:
+        L.append("Geen vorige rolmatrix gevonden%s: deze release is de nulmeting. Controleer de volledige matrix in "
+                 "`role-matrix.json`." % (" (%s)" % prev_name if prev_name else ""))
+        return "\n".join(L) + "\n", None
+    if prev.get("status") != "ok":
+        L.append("Vorige rolmatrix (%s) was niet beschikbaar; vergelijk handmatig." % prev_name)
+        return "\n".join(L) + "\n", None
+    changes = []
+    if cur.get("security_level") != prev.get("security_level"):
+        changes.append(["beveiligingsniveau", prev.get("security_level"), cur.get("security_level")])
+    if cur.get("anonymous_role") != prev.get("anonymous_role"):
+        changes.append(["anonieme rol", prev.get("anonymous_role") or "-", cur.get("anonymous_role") or "-"])
+    pu, cu = prev.get("user_roles", {}), cur.get("user_roles", {})
+    for u in sorted(set(pu) | set(cu)):
+        if pu.get(u) != cu.get(u):
+            changes.append(["gebruikersrol " + u, " ".join(pu.get(u, [])) or "(bestond niet)",
+                            " ".join(cu.get(u, [])) or "(verwijderd)"])
+    fmt = lambda r: " ".join(r["rights"]) + (" XPath " + r["xpath"] if r.get("xpath") else "") if r else "(geen)"
+    pa = {access_key(r): r for r in prev.get("access", [])}
+    ca = {access_key(r): r for r in cur.get("access", [])}
+    for k in sorted(set(pa) | set(ca)):
+        if fmt(pa.get(k)) != fmt(ca.get(k)):
+            changes.append(["toegang " + k, fmt(pa.get(k)), fmt(ca.get(k))])
+    L.append("Vergeleken met %s.\n" % prev_name)
+    if changes:
+        L.append(nl.md_table(["Onderdeel", "Was", "Wordt"], changes))
+        L.append("\nElke wijziging hier is tier *critical* (REVIEW.md): controleer dat de pull request twee reviewers had.")
+    else:
+        L.append("Geen wijzigingen in beveiligingsniveau, gebruikersrollen of entiteitstoegang.")
+    return "\n".join(L) + "\n", len(changes)
+
+
+def load_previous_matrix(root, prev, a, choices):
+    """role-matrix.json from the previous release's evidence.zip (local, --previous-zip, or gh release download)."""
+    cands = [a.previous_zip] if a.previous_zip else []
+    if prev:
+        cands.append(os.path.join(nl.releases_dir(root), prev, "evidence.zip"))
+    for zp in cands:
+        if zp and os.path.isfile(zp):
+            try:
+                with zipfile.ZipFile(zp) as z:
+                    return json.loads(z.read("role-matrix.json")), "release %s (%s)" % (prev, os.path.relpath(zp, root))
+            except (KeyError, ValueError, zipfile.BadZipFile):
+                continue
+    if prev and nl.gh_available(choices):
+        tmp = tempfile.mkdtemp()
+        p = subprocess.run(["gh", "release", "download", prev, "-p", "evidence.zip", "-D", tmp], capture_output=True,
+                           cwd=root)
+        zp = os.path.join(tmp, "evidence.zip")
+        if p.returncode == 0 and os.path.isfile(zp):
+            with zipfile.ZipFile(zp) as z:
+                return json.loads(z.read("role-matrix.json")), "GitHub-release %s" % prev
+    return None, None
+
+
+# --- SBOM --------------------------------------------------------------------------------------------------------------
+
+JAR = re.compile(r"^(.+?)-(\d[\w.\-]*)\.jar$")
+
+
+def sbom(root, inv, harness_version):
+    comps = []
+    for d, kind in (("userlib", "jar"), ("widgets", "mpk")):
+        p = os.path.join(root, d)
+        if not os.path.isdir(p):
+            continue
+        for f in sorted(os.listdir(p)):
+            fp = os.path.join(p, f)
+            if not os.path.isfile(fp) or not f.endswith("." + kind):
+                continue
+            if kind == "jar":
+                m = JAR.match(f)
+                name, ver = (m.group(1), m.group(2)) if m else (f[:-4], None)
+                comps.append({"type": "library", "name": name, "version": ver, "purl": None,
+                              "hashes": [{"alg": "SHA-256", "content": nl.sha256_file(fp)}],
+                              "properties": [{"name": "mendix:file", "value": "userlib/" + f}]})
+            else:
+                w = next((x for x in inv.get("widgets", []) if x.get("package") == "widgets/" + f), None)
+                comps.append({"type": "library", "name": (w or {}).get("id") or f[:-4],
+                              "version": (w or {}).get("version"),
+                              "hashes": [{"alg": "SHA-256", "content": nl.sha256_file(fp)}],
+                              "properties": [{"name": "mendix:file", "value": "widgets/" + f},
+                                             {"name": "mendix:kind", "value": "pluggable-widget"}]})
+    for m in inv.get("modules", []):
+        comps.append({"type": "library" if m["marketplace"] else "application", "name": m["name"],
+                      "version": m.get("version"), "properties": [
+                          {"name": "mendix:kind", "value": "marketplace-module" if m["marketplace"] else "app-module"}]})
+    for c in comps:
+        if c.get("purl") is None:
+            c.pop("purl", None)
+        if c.get("version") is None:
+            c.pop("version", None)
+    return {"bomFormat": "CycloneDX", "specVersion": "1.5", "version": 1,
+            "metadata": {"timestamp": nl.now_iso(),
+                         "component": {"type": "application", "name": os.path.basename(root),
+                                       "version": inv.get("mendix_version") and "Mendix " + inv["mendix_version"]},
+                         "tools": [{"name": "nen7510-harness tools/evidence", "version": harness_version}],
+                         "properties": [{"name": "mendix:modules-source",
+                                         "value": "mendix script run" if inv.get("status") == "ok" else
+                                         "niet beschikbaar: %s" % inv.get("reason")}]},
+            "components": comps}
+
+
+# --- changes -----------------------------------------------------------------------------------------------------------
+
+def release_ref(root, version):
+    """The release tag when it exists, else HEAD (evidence built before tagging)."""
+    try:
+        nl.git("rev-parse", "--verify", "-q", "refs/tags/%s^{commit}" % version, root=root)
+        return version
+    except RuntimeError:
+        return "HEAD"
+
+
+def collect_changes(root, version, prev, choices):
+    ref = release_ref(root, version)
+    rng = "%s..%s" % (prev, ref) if prev else ref
+    commits = nl.git_commits(rev_range=rng, root=root)
+    since = None
+    if prev:
+        try:
+            since = nl.git("log", "-1", "--format=%aI", prev, root=root).strip()[:10]
+        except RuntimeError:
+            since = None
+    source, prs = nl.review_data(commits, choices, since)
+    shas = {c["sha"] for c in commits}
+    if source == "github":
+        prs = [p for p in prs if p.get("merge_commit") in shas]
+    for p in prs:
+        p["meets_requirement"] = len(p["approvers"]) >= p["required_reviewers"]
+    non_merge = [c for c in commits if not c["merge"]]
+    out = {"range": rng, "previous_release": prev, "review_source": source,
+           "review_note": {"github": "PR- en reviewgegevens uit GitHub (gh)",
+                           "trailers": "reviewers uit Reviewed-by/Approved-by-trailers in de commits (handmatige vastlegging)",
+                           "none": "niet beschikbaar, leg handmatig vast (geen gh/GitHub en geen Reviewed-by-trailers)"}[source],
+           "commits": commits, "pull_requests": prs,
+           "stats": {"commits": len(non_merge), "merges": len(commits) - len(non_merge),
+                     "ai_assisted": sum(1 for c in non_merge if c["ai"]),
+                     "critical": sum(1 for c in non_merge if c["tier"] == "critical"),
+                     "model_changes": sum(1 for c in non_merge if c["model_change"]),
+                     "authors": sorted({c["author"] for c in non_merge}),
+                     "prs": len(prs), "prs_meeting_review_requirement": sum(1 for p in prs if p["meets_requirement"])}}
+    return out
+
+
+# --- main --------------------------------------------------------------------------------------------------------------
+
+def ask(label, value, interactive):
+    if value is not None:
+        return value
+    if interactive:
+        try:
+            return input("%s: " % label).strip()
+        except EOFError:
+            return ""
+    return ""
+
+
+def harness_version(root):
+    for line in (nl.read_text(os.path.join(root, ".nen7510-harness")) or "").splitlines():
+        if line.startswith("version="):
+            return line.split("=", 1)[1].strip()
+    return "onbekend"
+
+
+def main(argv=None):
+    ap = argparse.ArgumentParser(prog="tools/evidence", description="Build the NEN 7510 release evidence pack: "
+                                 "docs/releases/<version>/summary.md, manifest.json and evidence.zip.")
+    ap.add_argument("version", help="release version or tag, e.g. v1.4.0")
+    ap.add_argument("--since", help="previous release tag (default: latest earlier tag that is an ancestor of HEAD)")
+    ap.add_argument("--approver", help="who approved the release (name or handle)")
+    ap.add_argument("--target", help="deploy target, e.g. 'Mendix Cloud productie'")
+    ap.add_argument("--rollback", help="rollback plan (text or a link)")
+    ap.add_argument("--checks-json", help="reuse a checks/check.sh --json result instead of running the checks")
+    ap.add_argument("--checks-sarif", help="reuse a checks/check.sh --sarif result")
+    ap.add_argument("--tests", help="acceptance test results to include as tests.json")
+    ap.add_argument("--previous-zip", help="evidence.zip of the previous release (for the role-matrix diff)")
+    ap.add_argument("--no-mendix", action="store_true", help="skip the model inventory (role matrix, modules)")
+    ap.add_argument("--force", action="store_true", help="overwrite an existing docs/releases/<version>/")
+    a = ap.parse_args(argv)
+    root = nl.project_root()
+    if not nl.git_ok(root):
+        nl.die("evidence: %s is not a git repository" % root)
+    if not re.match(r"^[\w.\-+]+$", a.version):
+        nl.die("evidence: version may hold letters, digits, '.', '-', '_' and '+' only")
+    rd = os.path.join(nl.releases_dir(root), a.version)
+    if os.path.exists(os.path.join(rd, "manifest.json")) and not a.force:
+        nl.die("evidence: %s already exists (use --force to rebuild)" % os.path.relpath(rd, root))
+    choices = nl.read_choices(root)
+    interactive = sys.stdin.isatty()
+    rel = {"version": a.version, "approver": ask("Goedgekeurd door", a.approver, interactive),
+           "target": ask("Doelomgeving", a.target, interactive),
+           "rollback": ask("Terugdraaiplan", a.rollback, interactive),
+           "generated": nl.now_iso(), "generated_by": os.environ.get("GITHUB_ACTOR") or os.environ.get("USER", ""),
+           "commit": nl.git("rev-parse", release_ref(root, a.version) + "^{commit}", root=root).strip()}
+    prev = a.since or nl.previous_tag(a.version, root)
+    hv = harness_version(root)
+    work = tempfile.mkdtemp(prefix="nen-evidence-")
+    try:
+        checks, sarif = run_checks(root, a, work)
+        cstat = checks_status(checks)
+        inv = mendix_inventory(root, a.no_mendix)
+        rm = role_matrix(inv)
+        prev_rm, prev_src = load_previous_matrix(root, prev, a, choices)
+        diff_md, n_diff = role_matrix_diff(rm, prev_rm, prev_src or prev)
+        changes = collect_changes(root, a.version, prev, choices)
+        exc = nl.read_exceptions(root)
+        files = {
+            "checks.json": jdump(checks),
+            "checks.sarif": sarif if sarif is not None else jdump({"status": "niet beschikbaar",
+                                                                   "reason": cstat.get("reason") or "geen SARIF"}),
+            "role-matrix.json": jdump(rm), "role-matrix-diff.md": diff_md.encode("utf-8"),
+            "changes.json": jdump(changes), "sbom.json": jdump(sbom(root, inv, hv)),
+            "release.json": jdump(rel),
+        }
+        for name, src in (("components.md", "docs/components.md"), ("exceptions.tsv", "checks/exceptions.tsv"),
+                          ("keuzes.md", "keuzes.md")):
+            p = os.path.join(root, src)
+            files[name] = open(p, "rb").read() if os.path.isfile(p) else (
+                "# niet aanwezig: %s ontbreekt in het project\n" % src).encode("utf-8")
+        if a.tests:
+            files["tests.json"] = open(a.tests, "rb").read()
+        elif os.path.isfile(os.path.join(root, "tests", "results.json")):
+            files["tests.json"] = open(os.path.join(root, "tests", "results.json"), "rb").read()
+        names = sorted(files)
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+            for n in names:
+                zi = zipfile.ZipInfo(n, FIXED_ZIP_TIME)
+                zi.compress_type = zipfile.ZIP_DEFLATED
+                z.writestr(zi, files[n])
+        zbytes = buf.getvalue()
+        zsha = nl.sha256_bytes(zbytes)
+        missing = [lbl for k, lbl in (("approver", "goedkeurder"), ("rollback", "terugdraaiplan"), ("target", "doelomgeving"))
+                   if not rel[k]]
+        expired = [e for e in (exc or []) if e["expired"]]
+        manifest = {"version": a.version, "generated": rel["generated"], "commit": rel["commit"],
+                    "previous_release": prev, "harness_version": hv, "zip": "evidence.zip", "zip_sha256": zsha,
+                    "files": [{"name": n, "sha256": nl.sha256_bytes(files[n]), "bytes": len(files[n])} for n in names],
+                    "release": {"approver": rel["approver"], "target": rel["target"], "rollback": rel["rollback"]},
+                    "checks": cstat, "role_matrix": {"status": rm["status"], "changes_since_previous": n_diff},
+                    "changes": changes["stats"], "review_source": changes["review_source"],
+                    "exceptions": {"active": sum(1 for e in (exc or []) if not e["expired"]), "expired": len(expired)},
+                    "complete": not missing and cstat["status"] == "passed"}
+        os.makedirs(rd, exist_ok=True)
+        man_bytes = jdump(manifest)
+        with open(os.path.join(rd, "manifest.json"), "wb") as f:
+            f.write(man_bytes)
+        with open(os.path.join(rd, "evidence.zip"), "wb") as f:
+            f.write(zbytes)
+        nl.write_text(os.path.join(rd, ".gitignore"), "evidence.zip\n")
+        nl.write_text(os.path.join(rd, "summary.md"),
+                      summary(a.version, rel, prev, cstat, checks, rm, n_diff, changes, exc, inv, manifest,
+                              nl.sha256_bytes(man_bytes), missing, choices))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    print("written %s/summary.md, manifest.json, evidence.zip (sha256 %s)" % (os.path.relpath(rd, root), zsha))
+    problems = ["%s ontbreekt" % m for m in missing]
+    if cstat["status"] != "passed":
+        problems.append("checks: %s" % cstat["status"])
+    if problems:
+        print("evidence: pack incomplete: " + "; ".join(problems), file=sys.stderr)
+        return 1
+    return 0
+
+
+def yn(v):
+    return v if v else "**ONTBREEKT**"
+
+
+def summary(version, rel, prev, cstat, checks, rm, n_diff, ch, exc, inv, man, man_sha, missing, choices):
+    s = ch["stats"]
+    L = ["# Releasebewijs %s\n" % version,
+         "Gegenereerd door `tools/evidence` op %s, commit `%s`. Vorige release: %s.\n" % (
+             rel["generated"], rel["commit"][:12], "`%s`" % prev if prev else "geen (eerste release)"),
+         "## Vrijgave (NEN 7510 8.32)\n",
+         nl.md_table(["Onderdeel", "Waarde"], [["Goedgekeurd door", yn(rel["approver"])], ["Doelomgeving", yn(rel["target"])],
+                                             ["Terugdraaiplan", yn(rel["rollback"])],
+                                             ["Bewijspakket volledig", "ja" if man["complete"] else "**nee**"]]),
+         "\n## Checks (8.3, 8.5, 8.9, 8.15, 8.28, 5.34)\n"]
+    if cstat["status"] == "niet uitgevoerd":
+        L.append("**Niet uitgevoerd:** %s. Draai `checks/check.sh` en maak het bewijs opnieuw." % (cstat.get("reason") or ""))
+    else:
+        L.append("Status: **%s**. Fouten: %s, waarschuwingen: %s, onder uitzondering: %s." % (
+            "geslaagd" if cstat["status"] == "passed" else "niet geslaagd", cstat["errors"], cstat["warnings"],
+            cstat["excepted"]))
+        errs = [f for f in checks.get("findings", []) if f.get("severity") == "error" and not f.get("excepted")]
+        if errs:
+            L.append("")
+            L.append(nl.md_table(["Regel", "Doel", "Melding", "Maatregel"],
+                                 [[f.get("rule"), f.get("target"), f.get("message"), f.get("control")] for f in errs[:20]]))
+    L.append("\n## Wijzigingen sinds de vorige release (8.25, 8.32)\n")
+    L.append("- Commits: %d (waarvan %d met AI-ondersteuning, `Assisted-by`), merges: %d." % (s["commits"], s["ai_assisted"], s["merges"]))
+    L.append("- Tier *critical*: %d commits, waarvan %d modelwijzigingen (.mpr/mprcontents)." % (s["critical"], s["model_changes"]))
+    L.append("- Auteurs: %s." % (", ".join(s["authors"]) or "-"))
+    L.append("- Review: %s." % ch["review_note"])
+    if ch["pull_requests"]:
+        L.append("")
+        L.append(nl.md_table(["PR", "Titel", "Tier", "Goedgekeurd door", "Vereist", "Voldoet"],
+                             [["#%s" % p["number"] if p["number"] else p["merge_commit"][:8], p["title"], p["tier"],
+                               ", ".join(p["approvers"]) or "-", p["required_reviewers"],
+                               "ja" if p["meets_requirement"] else "**nee**"] for p in ch["pull_requests"]]))
+    L.append("\n## Rollen en toegang (8.2, 8.3)\n")
+    if rm["status"] == "ok":
+        L.append("Beveiligingsniveau: `%s`; anonieme rol: %s; %d gebruikersrollen; %d toegangsregels. Wijzigingen sinds "
+                 "vorige release: %s (zie `role-matrix-diff.md`)." % (
+                     rm["security_level"], rm["anonymous_role"] or "geen", len(rm["user_roles"]), len(rm["access"]),
+                     "nulmeting" if n_diff is None else n_diff))
+    else:
+        L.append("**Niet beschikbaar:** %s. Leg de rolmatrix handmatig vast." % rm.get("reason"))
+    L.append("\n## Componenten (5.9, 8.8)\n")
+    L.append("Mendix-versie: %s. Modules: %d (Marketplace: %d). Widgets: %d. Java-bibliotheken: zie `sbom.json` (CycloneDX 1.5)." % (
+        inv.get("mendix_version") or "onbekend", len(inv.get("modules", [])),
+        sum(1 for m in inv.get("modules", []) if m["marketplace"]), len(inv.get("widgets", []))))
+    L.append("\n## Uitzonderingen (8.28)\n")
+    if exc is None:
+        L.append("Geen `checks/exceptions.tsv`.")
+    else:
+        L.append("Actief: %d, verlopen: %d." % (man["exceptions"]["active"], man["exceptions"]["expired"]))
+        if exc:
+            L.append("")
+            L.append(nl.md_table(["Regel", "Doel", "Reden", "Eigenaar", "Goedgekeurd door", "Vervalt"],
+                                 [[e.get("rule"), e.get("target"), e.get("reason"), e.get("owner"), e.get("approved_by"),
+                                   e.get("expires") + (" (**verlopen**)" if e["expired"] else "")] for e in exc]))
+    L.append("\n## Bestanden in evidence.zip\n")
+    L.append(nl.md_table(["Bestand", "sha256"], [[f["name"], "`%s`" % f["sha256"]] for f in man["files"]]))
+    L.append("\n## Integriteit\n")
+    L.append("- sha256 van evidence.zip: `%s`" % man["zip_sha256"])
+    L.append("- sha256 van manifest.json: `%s`" % man_sha)
+    L.append("\nControleer met `tools/audit verify %s` (met evidence.zip lokaal of via `--zip <pad>`)." % version)
+    return "\n".join(L) + "\n"
+
+
+if __name__ == "__main__":
+    sys.exit(main())

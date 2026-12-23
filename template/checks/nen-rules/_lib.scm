@@ -1,0 +1,147 @@
+;; Shared helpers for the NEN 7510 / NEN 7513 rules. check.sh puts this file, the rule files and a driver into one
+;; read-only script run (the run never calls (save!)). Every rule is a procedure without arguments that returns a list
+;; of finding strings made with nen-finding: "CODE|severity|Module.Document|message|control".
+;; Scope: the app's own modules. Marketplace modules (fromAppStore) and System are skipped: you do not own their code.
+;; Exception: the module NEN7513InzageLog is always in scope, also when it comes from the Marketplace, because it holds the
+;; NEN 7513 log itself (who may change the log is NEN026).
+;; A dossier entity (holds patient data, NEN 7513 logging applies) has the text [NEN7513] in its documentation.
+
+(define (nen-str x)
+  (cond ((string? x) x) ((symbol? x) (symbol->string x)) ((not x) "") (else (datum->string x))))
+
+(define (nen-has? text sub)
+  (if (string-contains (string-downcase (nen-str text)) (string-downcase sub)) #t #f))
+
+(define (nen-any-word? text words)
+  (let loop ((ws words))
+    (cond ((null? ws) #f) ((nen-has? text (car ws)) #t) (else (loop (cdr ws))))))
+
+(define (nen-finding code severity doc message control)
+  (string-append code "|" (nen-str severity) "|" (nen-str doc) "|" message "|" control))
+
+(define (nen-filter keep? xs)
+  (cond ((null? xs) '()) ((keep? (car xs)) (cons (car xs) (nen-filter keep? (cdr xs)))) (else (nen-filter keep? (cdr xs)))))
+
+(define (nen-append-map f xs) (apply append (map f xs)))
+
+(define nen-log-module "NEN7513InzageLog")
+
+(define (nen-log-module? m) (string=? (nen-str (property m 'name)) nen-log-module))
+
+(define (nen-app-modules)
+  (nen-filter (lambda (m) (or (nen-log-module? m)
+                              (and (not (property m 'fromAppStore #f))
+                                   (not (string=? (nen-str (property m 'name)) "System")))))
+              (modules)))
+
+;; Does an access rule give read access (default member rights or any member access not None)?
+(define (nen-rule-reads? rule)
+  (or (not (memq (property rule 'defaultMemberAccessRights 'None) '(None none)))
+      (let loop ((ms (part rule 'memberAccesses '())))
+        (cond ((null? ms) #f)
+              ((memq (property (car ms) 'accessRights 'None) '(None none)) (loop (cdr ms)))
+              (else #t)))))
+
+;; Does an access rule give write access (default member rights or any member access ReadWrite)?
+(define (nen-rule-writes? rule)
+  (or (memq (property rule 'defaultMemberAccessRights 'None) '(ReadWrite readwrite read-write))
+      (let loop ((ms (part rule 'memberAccesses '())))
+        (cond ((null? ms) #f)
+              ((memq (property (car ms) 'accessRights 'None) '(ReadWrite readwrite read-write)) #t)
+              (else (loop (cdr ms)))))))
+
+(define (nen-roles-str roles) (string-join (map nen-str roles) ", "))
+
+;; The module roles every user role holds, as a list of symbols.
+(define (nen-user-role-module-roles)
+  (nen-append-map (lambda (ur) (property ur 'moduleRoles '()))
+                  (part (element (car (documents 'ProjectSecurity)) 1) 'userRoles '())))
+
+;; Entities of an association (parent and child), as qualified-name symbols; table from nen-association-table.
+(define (nen-association-table)
+  (nen-append-map
+   (lambda (m)
+     (let ((dm (property m 'domainModel)))
+       (map (lambda (a) (cons (qualified-name a)
+                              (list (let ((p (property a 'parent #f))) (and p (qualified-name p)))
+                                    (let ((c (property a 'child #f))) (if (ref? c) (qualified-name c) c)))))
+            (append (part dm 'associations '()) (part dm 'crossAssociations '())))))
+   (nen-app-modules)))
+
+;; The flow a page's microflow source (microflowSettings -> microflow) or nanoflow source (nanoflow, directly) names.
+(define (nen-flow-of-source src)
+  (let ((ms (property src 'microflowSettings #f)) (nf (property src 'nanoflow #f)))
+    (cond (ms (property ms 'microflow #f)) (nf nf) (else #f))))
+
+(define (nen-module-names) (map (lambda (m) (string->symbol (nen-str (property m 'name)))) (nen-app-modules)))
+
+(define (nen-entities-of m) (part (property m 'domainModel) 'entities '()))
+
+(define (nen-app-entities) (nen-append-map nen-entities-of (nen-app-modules)))
+
+(define (nen-dossier? e) (nen-has? (property e 'documentation "") "[NEN7513]"))
+
+;; Qualified names (symbols) of every dossier entity in the app's modules.
+(define (nen-dossier-names)
+  (map qualified-name (nen-filter nen-dossier? (nen-app-entities))))
+
+(define (nen-dossier-name? name names) (if (memq name names) #t #f))
+
+(define (nen-docs type) (nen-append-map (lambda (mn) (documents type mn)) (nen-module-names)))
+
+;; The entity a microflow or nanoflow returns (object or list), or #f.
+(define (nen-flow-returns flow)
+  (let ((rt (property flow 'microflowReturnType #f)))
+    (and rt (property rt 'entity #f))))
+
+;; Names of the microflows, nanoflows, Java and JavaScript actions a flow calls directly.
+(define (nen-flow-callees flow)
+  (append
+   (map (lambda (a) (property (property a 'microflowCall) 'microflow #f)) (descendants flow 'Microflows$MicroflowCallAction))
+   (map (lambda (a) (property (property a 'nanoflowCall) 'nanoflow #f)) (descendants flow 'Microflows$NanoflowCallAction))
+   (map (lambda (a) (property a 'javaAction #f)) (descendants flow 'Microflows$JavaActionCallAction))
+   (map (lambda (a) (property a 'javaScriptAction #f)) (descendants flow 'Microflows$JavaScriptActionCallAction))))
+
+;; Every microflow and nanoflow of the app's modules as (qualified-name . reference) pairs; look up with assq.
+(define (nen-flow-table)
+  (map (lambda (f) (cons (qualified-name f) f)) (append (nen-docs 'Microflow) (nen-docs 'Nanoflow))))
+
+;; Does the flow, or a flow of the app it calls (up to depth levels deep), call something whose name holds a word?
+(define (nen-calls-word? flow words table depth)
+  (let loop ((callees (nen-flow-callees flow)))
+    (cond ((null? callees) #f)
+          ((and (car callees) (nen-any-word? (car callees) words)) #t)
+          ((and (> depth 0) (car callees) (assq (car callees) table))
+           => (lambda (p) (or (nen-calls-word? (cdr p) words table (- depth 1)) (loop (cdr callees)))))
+          (else (loop (cdr callees))))))
+
+;; Does a microflow, without applyEntityAccess, retrieve a dossier entity: from the database, or over an association
+;; with a dossier entity at either end (conservative: the start object's side is not resolved)?
+(define (nen-bypass? flow dossier assocs)
+  (and (not (property flow 'applyEntityAccess #f))
+       (or (let loop ((srcs (descendants flow 'Microflows$DatabaseRetrieveSource)))
+             (cond ((null? srcs) #f)
+                   ((nen-dossier-name? (property (car srcs) 'entity #f) dossier) #t)
+                   (else (loop (cdr srcs)))))
+           (let loop ((srcs (descendants flow 'Microflows$AssociationRetrieveSource)))
+             (cond ((null? srcs) #f)
+                   ((let ((ends (assq (property (car srcs) 'association #f) assocs)))
+                      (and ends (or (nen-dossier-name? (cadr ends) dossier) (nen-dossier-name? (caddr ends) dossier))))
+                    #t)
+                   (else (loop (cdr srcs))))))))
+
+;; Name of the first flow, from flow down to depth levels of calls, that bypasses entity access on dossier data, or #f.
+(define (nen-bypass-find flow dossier assocs table depth)
+  (if (nen-bypass? flow dossier assocs)
+      (qualified-name flow)
+      (if (= depth 0) #f
+          (let loop ((cs (nen-flow-callees flow)))
+            (cond ((null? cs) #f)
+                  ((and (car cs) (assq (car cs) table))
+                   => (lambda (p) (or (nen-bypass-find (cdr p) dossier assocs table (- depth 1)) (loop (cdr cs)))))
+                  (else (loop (cdr cs))))))))
+
+;; The database/XPath data sources below an element: list view, Data grid 2 and reference selector sources
+;; (Pages$XPathSourceBase) and the classic data grid's Pages$GridXPathSource, which is not a subtype of it.
+(define (nen-xpath-sources el)
+  (append (descendants el 'Pages$XPathSourceBase) (descendants el 'Pages$GridXPathSource)))

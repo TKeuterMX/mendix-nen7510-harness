@@ -1,0 +1,16 @@
+# NEN 7510 checks on every merge request (8.28, 8.29, 8.32). Protect main: merge only after this job passes and a
+# code owner approved (Settings > Repository > Protected branches + Code owners approval). The checks come from the
+# harness version pinned in .nen7510-harness, not from the merge request (see ci/pinned-checks.sh).
+nen7510-checks:
+  image: ubuntu:24.04
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  variables:
+    DENO_NO_UPDATE_CHECK: "1"
+  script:
+    - apt-get update -qq && apt-get install -y -qq curl git python3 >/dev/null
+    - bash ci/pinned-checks.sh .
+  artifacts:
+    when: always
+    paths: [nen7510.sarif, nen7510.json]

@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# No CI with Mendix Team Server only: run the NEN 7510 checks before every push. Weaker than CI (a person can skip
+# it with --no-verify), so record review and approval per release in docs/releases/.
+exec bash "$(git rev-parse --show-toplevel)/checks/check.sh" --fast

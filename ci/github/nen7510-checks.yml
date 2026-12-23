@@ -1,0 +1,70 @@
+# NEN 7510 checks on every pull request (8.28, 8.29, 8.32).
+# Make the job "checks" required in branch protection, together with code-owner review, resolved conversations
+# and an up-to-date branch, also for admins.
+#
+# Why the checks come from the harness and not from this repo: a pull request could otherwise weaken the very
+# checks it is judged by. The job fetches the harness version pinned in .nen7510-harness, verifies that this repo's
+# checks/ match that version (hash), and runs the harness's own copy. Actions are pinned to commit SHAs, and the
+# Mendix CLI installer is verified against a known hash.
+name: nen7510-checks
+on:
+  pull_request:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+  security-events: write
+env:
+  DENO_NO_UPDATE_CHECK: "1"
+  MENDIX_CLI_VERSION: "0.9.0-beta"
+  # sha256 of https://artifacts.rnd.mendix.com/mendix-cli/channels/install.sh (2026-12-22). When Mendix updates
+  # the installer, verify the new script and update this value in a reviewed pull request.
+  MENDIX_INSTALLER_SHA256: "3371db5b64480de77f4a8559a7bac98fa485723518bed8c2894cb90b4e10f023"
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Install the official Mendix CLI (pinned, verified)
+        run: |
+          curl -fsSL https://artifacts.rnd.mendix.com/mendix-cli/channels/install.sh -o /tmp/mx-install.sh
+          echo "$MENDIX_INSTALLER_SHA256  /tmp/mx-install.sh" | sha256sum -c -
+          sh /tmp/mx-install.sh --version "$MENDIX_CLI_VERSION"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - name: Fetch the pinned harness and verify checks/
+        run: |
+          . ./.nen7510-harness
+          test -n "$repo" || { echo "::error::.nen7510-harness has no repo; run bin/setup from a cloned harness"; exit 1; }
+          git clone --quiet "$repo" /tmp/harness && git -C /tmp/harness checkout --quiet "$version"
+          actual=$(bash /tmp/harness/bin/checks-hash checks)
+          if [ "$actual" != "$checks_sha256" ]; then
+            echo "::error::checks/ differs from harness $version. Checks may not be changed in the app repo; update the harness version instead."
+            exit 1
+          fi
+          cp -R /tmp/harness/template/checks /tmp/checks
+          cp checks/exceptions.tsv checks/dossier-entities.txt /tmp/checks/ 2>/dev/null || true
+      - name: Run the NEN 7510 checks (harness copy)
+        run: bash /tmp/checks/check.sh --sarif nen7510.sarif --json nen7510.json "$GITHUB_WORKSPACE"
+      - name: Upload findings to code scanning
+        if: always()
+        uses: github/codeql-action/upload-sarif@107d1bed955603d0450c957e04541fd3660ec063 # v3
+        with:
+          sarif_file: nen7510.sarif
+      - name: Keep the results for the release evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: nen7510-checks
+          path: |
+            nen7510.sarif
+            nen7510.json
+      - name: Assisted-by trailer on AI commits
+        if: github.event_name == 'pull_request'
+        run: |
+          # Commits that mention an AI tool in the message must carry an Assisted-by trailer (8.32 traceability).
+          bad=$(git log --format='%H %s%n%b' "${{ github.event.pull_request.base.sha }}..${{ github.event.pull_request.head.sha }}" \
+                | awk '/^[0-9a-f]{40} /{h=$1} /Co-Authored-By: Claude|Generated with|Copilot|Cursor/{print h}' | sort -u)
+          for h in $bad; do git log -1 --format=%B "$h" | grep -q '^Assisted-by:' || { echo "::error::commit $h looks AI-written but has no Assisted-by trailer"; exit 1; }; done

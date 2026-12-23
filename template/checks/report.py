@@ -1,0 +1,252 @@
+#!/usr/bin/env python3
+"""Merge the three parts of check.sh into readable lines, and optionally one SARIF 2.1.0 file and one JSON file.
+
+Usage: report.py <workdir> [--root app-root] [--mode fast|full] [--sarif out.sarif] [--json out.json]
+<workdir> holds appcheck.sarif (mendix app check), nen.txt (the rule run's show lines), bsn.json (bsn-scan.py) and
+optionally timing.json and version.txt. From <app-root>/checks it reads:
+  exceptions.tsv         accepted findings (docs/CONTRACTS.md): reported with excepted: true, they do not fail the run.
+                         An expired row is an EXC001 error, a row with an empty field an EXC002 error; neither excepts.
+  dossier-entities.txt   must equal the set of [NEN7513]-tagged entities the rule run printed ("#dossier|..."):
+                         every difference is an NEN013 error.
+Prints one line per finding: CODE severity Location: message (control X). Notes and info are left out.
+Exit 0 = no error (excepted ones do not count), 1 = at least one error finding, 2 = a part is missing or unreadable.
+"""
+import datetime, json, os, sys
+
+NEN_RULES_URI = "checks/nen-rules/"
+EXC_FIELDS = ["rule", "target", "reason", "owner", "approved_by", "expires"]
+
+
+def finding(code, severity, loc, message, control, source, **extra):
+    f = {"code": code, "severity": severity, "loc": loc, "message": message, "control": control, "source": source}
+    f.update(extra)
+    return f
+
+
+def load_appcheck(path, own_modules):
+    if not os.path.exists(path):
+        return None, []
+    log = json.load(open(path, encoding="utf-8"))
+    out = []
+    for run in log.get("runs", []):
+        for r in run.get("results", []):
+            sev = r.get("properties", {}).get("severity") or r.get("level", "note")
+            if sev not in ("error", "warning"):
+                continue
+            mod = r.get("properties", {}).get("module")
+            if sev == "warning" and own_modules and mod and mod not in own_modules:
+                continue  # a warning in a Marketplace module: not yours to fix
+            loc = "app"
+            for l in r.get("locations", []):
+                for ll in l.get("logicalLocations", []):
+                    loc = ll.get("fullyQualifiedName") or ll.get("name") or loc
+            out.append(finding(r.get("ruleId", "?"), sev, loc, r.get("message", {}).get("text", ""), None, "appcheck"))
+    return log, out
+
+
+def load_nen(path):
+    out, modules, dossier = [], set(), None
+    seen = set()
+    for raw in open(path, encoding="utf-8"):
+        raw = raw.strip()
+        if not raw:
+            continue
+        if raw.startswith('"') and raw.endswith('"'):
+            raw = json.loads(raw)  # the run prints each finding as a Scheme string; its escapes are JSON's
+        if raw.startswith("#modules|"):
+            modules |= set(raw.split("|", 1)[1].split())
+            continue
+        if raw.startswith("#dossier|"):
+            dossier = set(raw.split("|", 1)[1].split()) | (dossier or set())
+            continue
+        parts = raw.split("|")
+        if len(parts) != 5 or raw in seen:
+            continue
+        seen.add(raw)
+        code, sev, loc, msg, control = parts
+        out.append(finding(code, sev, loc, msg, control, "nen"))
+    return out, modules, dossier
+
+
+def read_lines(path):
+    rows = []
+    for n, line in enumerate(open(path, encoding="utf-8"), 1):
+        s = line.rstrip("\n").rstrip("\r")
+        if s.strip() and not s.lstrip().startswith("#"):
+            rows.append((n, s))
+    return rows
+
+
+def dossier_findings(root, tagged):
+    """NEN013 (b): the tagged set must equal checks/dossier-entities.txt."""
+    if tagged is None:
+        return []
+    path = os.path.join(root, "checks", "dossier-entities.txt")
+    rel = "checks/dossier-entities.txt"
+    if not os.path.exists(path):
+        if not tagged:
+            return []
+        return [finding("NEN013", "error", rel, "missing: list the %d [NEN7513]-tagged entities in it (%s)"
+                        % (len(tagged), ", ".join(sorted(tagged))), "5.12/NEN 7513", "nen")]
+    listed = {s.strip() for _, s in read_lines(path)}
+    out = []
+    for e in sorted(tagged - listed):
+        out.append(finding("NEN013", "error", e, "tagged [NEN7513] but not listed in %s: add it by PR" % rel,
+                           "5.12/NEN 7513", "nen"))
+    for e in sorted(listed - tagged):
+        out.append(finding("NEN013", "error", e, "listed in %s but not tagged [NEN7513]: put the tag back, or remove "
+                           "it from the list by PR (a removed tag switches the dossier rules off)" % rel,
+                           "5.12/NEN 7513", "nen"))
+    return out
+
+
+def load_exceptions(root, today):
+    """Returns (valid exceptions, all rows for the report, EXC findings)."""
+    path = os.path.join(root, "checks", "exceptions.tsv")
+    rel = "checks/exceptions.tsv"
+    if not os.path.exists(path):
+        return [], [], []
+    valid, rows, out = [], [], []
+    for n, line in read_lines(path):
+        fields = line.split("\t")
+        if [f.strip() for f in fields[:6]] == EXC_FIELDS:
+            continue  # header
+        fields = (fields + [""] * 6)[:6] if len(fields) < 6 else fields[:6]
+        row = dict(zip(EXC_FIELDS, [f.strip() for f in fields]))
+        row["used"] = False
+        rows.append(row)
+        loc = "%s:%d" % (rel, n)
+        empty = [k for k in EXC_FIELDS if not row[k]]
+        if empty:
+            out.append(finding("EXC002", "error", loc, "exception row has empty field(s): %s; it excepts nothing"
+                               % ", ".join(empty), "5.36", "exceptions"))
+            continue
+        try:
+            expires = datetime.date.fromisoformat(row["expires"])
+        except ValueError:
+            out.append(finding("EXC002", "error", loc, "expires is not a date (YYYY-MM-DD): %s; it excepts nothing"
+                               % row["expires"], "5.36", "exceptions"))
+            continue
+        if expires < today:
+            out.append(finding("EXC001", "error", loc, "exception %s %s expired on %s (owner %s): renew it by PR with "
+                               "a new approval, or fix the finding" % (row["rule"], row["target"], row["expires"],
+                                                                      row["owner"]), "5.36", "exceptions"))
+            continue
+        valid.append(row)
+    return valid, rows, out
+
+
+def apply_exceptions(findings, valid):
+    for f in findings:
+        f["excepted"] = False
+        for x in valid:
+            if x["rule"] == f["code"] and x["target"] in ("*", f["loc"]):
+                f["excepted"] = True
+                f["exception"] = x
+                x["used"] = True
+                break
+
+
+def rule_file(code):
+    if code in ("NEN003", "NEN004", "NEN005", "NEN006"):
+        return NEN_RULES_URI + "NEN003-006.scm"
+    if code.startswith("EXC"):
+        return "checks/exceptions.tsv"
+    return NEN_RULES_URI + code + ".scm" if code.startswith("NEN") else "checks/bsn-scan.py"
+
+
+def sarif_result(f):
+    res = {"ruleId": f["code"], "level": f["severity"] if f["severity"] in ("error", "warning") else "note",
+           "message": {"text": f["message"] + (" (control %s)" % f["control"] if f["control"] else "")},
+           "properties": {"severity": f["severity"], "control": f["control"], "source": f["source"]}}
+    if f.get("file"):
+        res["locations"] = [{"physicalLocation": {"artifactLocation": {"uri": f["file"]},
+                                                  "region": {"startLine": f["line"]}}}]
+    else:
+        res["locations"] = [{"logicalLocations": [{"name": f["loc"], "fullyQualifiedName": f["loc"], "kind": "document"}]}]
+    if f.get("excepted"):
+        x = f["exception"]
+        res["suppressions"] = [{"kind": "external", "status": "accepted",
+                                "justification": "%s (owner %s, approved by %s, until %s; checks/exceptions.tsv)"
+                                % (x["reason"], x["owner"], x["approved_by"], x["expires"])}]
+    return res
+
+
+def main(argv):
+    if not argv:
+        sys.stderr.write(__doc__)
+        return 2
+    work = argv[0]
+    opt = lambda name, default=None: argv[argv.index(name) + 1] if name in argv and argv.index(name) + 1 < len(argv) else default
+    sarif_out, json_out = opt("--sarif"), opt("--json")
+    root, mode = opt("--root", os.path.dirname(work)), opt("--mode", "full")
+    today = datetime.date.today()
+    try:
+        nen, modules, tagged = load_nen(os.path.join(work, "nen.txt"))
+        log, app = load_appcheck(os.path.join(work, "appcheck.sarif"), modules)
+        bsn = json.load(open(os.path.join(work, "bsn.json"), encoding="utf-8"))
+        valid, exc_rows, exc_findings = load_exceptions(root, today)
+    except (OSError, ValueError) as e:
+        sys.stderr.write("report: cannot read a part: %s\n" % e)
+        return 2
+    for b in bsn:
+        b["loc"] = "%s:%d" % (b["file"], b["line"])
+        b["source"] = "bsn"
+    nen = nen + dossier_findings(root, tagged)
+    order = {"error": 0, "warning": 1}
+    own = sorted(nen, key=lambda f: (f["code"], f["loc"])) + bsn
+    everything = sorted(app, key=lambda f: (order.get(f["severity"], 2), f["code"])) + own
+    apply_exceptions(everything, valid)
+    for f in exc_findings:
+        f["excepted"] = False
+    everything += exc_findings
+    own += exc_findings
+    for f in everything:
+        ctl = " (control %s)" % f["control"] if f["control"] else ""
+        if f["excepted"]:
+            x = f["exception"]
+            print("%s excepted(%s) %s: %s%s [exception until %s, owner %s: %s]"
+                  % (f["code"], f["severity"], f["loc"], f["message"], ctl, x["expires"], x["owner"], x["reason"]))
+        else:
+            print("%s %s %s: %s%s" % (f["code"], f["severity"], f["loc"], f["message"], ctl))
+    live = [f for f in everything if not f["excepted"]]
+    errors = sum(1 for f in live if f["severity"] == "error")
+    warnings = sum(1 for f in live if f["severity"] == "warning")
+    excepted = sum(1 for f in everything if f["excepted"])
+    if sarif_out:
+        merged = log or {"version": "2.1.0", "$schema": "https://json.schemastore.org/sarif-2.1.0.json", "runs": []}
+        for run in merged.get("runs", []):  # app check results that an exception covers
+            for r in run.get("results", []):
+                for f in app:
+                    if f["excepted"] and r.get("ruleId") == f["code"] and f["loc"] in json.dumps(r.get("locations", [])):
+                        r["suppressions"] = sarif_result(f)["suppressions"]
+        codes = sorted({f["code"] for f in own})
+        merged.setdefault("runs", []).append({
+            "tool": {"driver": {"name": "nen7510-harness", "informationUri": "https://www.nen.nl/nen-7510-1-2024-nl-325059",
+                                "rules": [{"id": c, "helpUri": rule_file(c)} for c in codes]}},
+            "results": [sarif_result(f) for f in own]})
+        with open(sarif_out, "w", encoding="utf-8") as fh:
+            json.dump(merged, fh, indent=1)
+    if json_out:
+        timing = {}
+        if os.path.exists(os.path.join(work, "timing.json")):
+            timing = json.load(open(os.path.join(work, "timing.json"), encoding="utf-8"))
+        version = "dev"
+        if os.path.exists(os.path.join(work, "version.txt")):
+            version = open(os.path.join(work, "version.txt"), encoding="utf-8").read().strip() or "dev"
+        doc = {"harness_version": version, "app": root,
+               "generated": datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0).isoformat(),
+               "mode": mode, "summary": {"errors": errors, "warnings": warnings, "excepted": excepted},
+               "findings": [{"rule": f["code"], "severity": f["severity"], "target": f["loc"], "message": f["message"],
+                             "control": f["control"], "source": f["source"], "excepted": f["excepted"]}
+                            for f in everything],
+               "exceptions": exc_rows, "timing_s": timing}
+        with open(json_out, "w", encoding="utf-8") as fh:
+            json.dump(doc, fh, indent=1, ensure_ascii=False)
+    print("summary: %d errors, %d warnings, %d excepted (app check %d, NEN rules %d, BSN scan %d, exceptions %d)"
+          % (errors, warnings, excepted, len(app), len(nen), len(bsn), len(exc_findings)))
+    return 1 if errors else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

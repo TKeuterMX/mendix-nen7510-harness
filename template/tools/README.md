@@ -1,0 +1,63 @@
+# Demonstrability tools (aantoonbaarheid)
+
+Four command-line tools that let the team answer a NEN 7510 auditor. Auditors test four things; each tool covers one:
+
+| Auditor tests | Question | Tool | Output |
+|---|---|---|---|
+| Design (*opzet*) | How is it arranged, who does what, how often? | `tools/dossier` | `docs/nen7510-ontwikkeldossier.md` |
+| Existence (*bestaan*) | Is it in place for this release? | `tools/evidence <version>` | `docs/releases/<version>/` + `evidence.zip` |
+| Operating effectiveness (*werking*, 6–12 months) | Did it work every time, across the period? | `tools/audit` | sampling results on screen (`--json` for files) |
+| Improvement (*verbetering*) | Does the organisation measure and improve? | `tools/kwartaalrapport` | `docs/rapportages/<quarter>.md` |
+
+There is no separate log store. The system of record is git (history, `Assisted-by:` and `Reviewed-by:` trailers, tags), the PR/review data of the forge, the CI check results and the release evidence. The output documents are in Dutch because the auditors are.
+
+Requirements: `git`, `bash`, Python 3 (standard library only; the wrappers run `python3 -I`). Optional: `gh` (GitHub reviews), the official Mendix CLI `mendix` (role matrix, modules, Mendix version). `mxcli` is never used.
+
+## `tools/dossier`
+Writes the development dossier: per in-scope control a 5W+H description (wie, wat, waar, wanneer, waarom, hoe), the evidence location, and Statement of Applicability rows, including "n.v.t., omdat …" where a choice moves a control to a supplier (e.g. `hosting=mendix-cloud` → physical security, back-up, network). Its header says plainly what the harness covers and what stays with the organisation's ISMS.
+
+- Inputs: `.nen7510-choices` (choices and `owner_product`, `owner_dev`, `owner_security`, `owner_privacy`, `owner_management`; `owner` is the fallback for security/dev), `tools/data/controls.json` (derived from the harness's `CONTROL-MAP.md`; change both together), `tools/data/profiles.json`.
+- Frequencies come from `profile` = `klein` | `middel` | `ziekenhuis`: log review (noodtoegang and steekproef), access recertification, pentest, restore test, management review, exception review. They are proposals ("voorstel, pas aan"): the organisation sets the binding values in its ISMS.
+- Regenerate after every change to the choices (`tools/dossier`, or `--stdout`).
+
+## `tools/evidence <version> [--since <prev-tag>]`
+Builds the release evidence pack defined in `docs/CONTRACTS.md` of the harness. Run it in the release step, after tagging (it uses the tag when it exists, else `HEAD`).
+
+```
+tools/evidence v1.4.0 --approver @po --target "Mendix Cloud productie" --rollback "Vorige deployment terugzetten"
+```
+
+- Writes `docs/releases/<version>/summary.md` and `manifest.json` (commit these) and `evidence.zip` (attach it to the release; a `.gitignore` next to it keeps it out of git).
+- The zip holds `checks.json` + `checks.sarif` (runs `checks/check.sh --json --sarif`, or reuses `--checks-json/--checks-sarif` from CI; a failed or missing run is recorded as "niet uitgevoerd"), `changes.json` (commits since the previous tag: authors, `Assisted-by` trailers and AI co-authors, merges, tier, PRs with approvers), `role-matrix.json` + `role-matrix-diff.md` (security level, user roles, entity access per module role, via a read-only `mendix script run` of `lib/inventory.scm`; diffed against the previous release's zip), `sbom.json` (CycloneDX 1.5: `userlib/*.jar`, `widgets/*.mpk` with sha256, modules with Marketplace versions), `components.md`, `exceptions.tsv`, `keuzes.md`, `tests.json` (`--tests` or `tests/results.json`), `release.json` (approver, target, rollback; asked on a terminal when not passed).
+- `manifest.json` lists the sha256 of every file in the zip and of the zip itself; `summary.md` states the sha256 of the zip and of `manifest.json`. A change to any of them is detectable.
+- Exit 0 = complete; 1 = written but incomplete (no approver, target or rollback plan; checks failed or not run); 2 = error.
+- Previous role matrix: `docs/releases/<prev>/evidence.zip` if present locally, `--previous-zip`, or `gh release download` on GitHub. Without it the diff says "nulmeting".
+
+## `tools/audit`
+Answers sampling questions over git and `docs/releases/`. Every subcommand has `--help` and `--json`.
+
+| Command | Auditor question |
+|---|---|
+| `changes --path critical\|<glob> --since --until` | Who changed security-relevant parts, and who reviewed it? Critical = REVIEW.md tier critical (`keuzes.md`, `REVIEW.md`, `AGENTS.md`, `.claude/`, `checks/`, `tools/`, `tests/acceptance/`, CI files, `javasource/`, `javascriptsource/`) plus model changes (`*.mpr`, `mprcontents/`). Flags `TEKORT` when a change has fewer reviewers than its tier needs (critical 2, routine 1). |
+| `ai --since` | Which changes were AI-assisted, and were they reviewed? |
+| `exceptions [--expired]` | Which findings are accepted, by whom, until when? `--expired` exits 1 when any expired. |
+| `releases --since` | Which releases went out, with check status, approver and evidence hash? |
+| `steekproef --period <from>..<to> --n 5 [--seed N]` | Draws N random releases and checks each: summary and manifest present, hashes match, checks passed (or excepted), no expired exceptions, approver and rollback plan present. Prints PASS/FAIL per item and the seed, so the auditor can re-run the same sample. Exit 1 on any FAIL. |
+| `verify <version> [--zip path]` | Is this evidence unchanged? Recomputes every hash. |
+
+Reviewers come from, in order: GitHub (`gh`, when `vcs_ci=github` and `gh auth status` works), or `Reviewed-by:`/`Approved-by:` trailers in commits and merge commits (the manual record for GitLab, Azure DevOps and Team Server). Without either, the output says "niet beschikbaar, leg handmatig vast".
+
+## `tools/kwartaalrapport [--quarter 2027Q1]`
+Writes the quarterly report: releases and findings per release, exceptions (active, expired, expiring next quarter), review coverage, AI share of changes, log and management reviews performed against the profile's expected count, open improvement actions (overdue flagged), and a management review section (NEN 7510-1 9.3) with inputs and outputs to fill in. `--init` creates the two input files below when missing.
+
+Inputs, besides git and `docs/releases/`:
+
+- `docs/logreview/*.csv`: one row per review done, header `date,type,reviewer,outcome`. `type` is one of `noodtoegang`, `steekproef`, `patientverzoek`, `hercertificering`, `hersteltest`, `pentest`, `directiebeoordeling`, `uitzonderingen`. `outcome` starts with `ok`, `afwijking` or `incident`, optionally followed by `: text`. The app's log module (or an Advanced Audit Trail / SIEM export) can write it; a person may add rows by hand.
+- `docs/verbeteracties.md`: a Markdown table `| id | datum | bron | actie | eigenaar | deadline | status |`; status `open`, `bezig` or `gesloten`.
+
+## Limits
+- Review data is read automatically from GitHub only. On GitLab, Azure DevOps and Team Server, record approvals with `Reviewed-by:` trailers in the merge commit (or add them to the release by hand).
+- Model changes are detected per file (`.mpr`, `mprcontents/`); whether a change touched roles or access shows in `role-matrix-diff.md` per release, not per commit.
+- The role-matrix diff needs the previous release's `evidence.zip` (local, `--previous-zip`, or a GitHub release asset).
+- The SBOM lists module versions only for Marketplace modules (the model stores no version for own modules) and parses jar versions from file names.
+- Environment overrides for tests: `NEN7510_PROJECT` (project root), `NEN7510_TODAY` (YYYY-MM-DD), `NEN7510_NO_GH=1`.

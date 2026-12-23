@@ -1,0 +1,5 @@
+.DS_Store
+/test-app/
+.impeccable/
+__pycache__/
+*.pyc

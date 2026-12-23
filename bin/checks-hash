@@ -1,0 +1,9 @@
+#!/usr/bin/env bash
+# sha256 over the sorted file list and contents of a checks/ folder, excluding the two files people own
+# (exceptions.tsv, dossier-entities.txt). Used by setup (.nen7510-harness) and by CI to detect weakened checks.
+set -eu
+d="${1:?usage: checks-hash <checks-dir>}"
+cd "$d"
+find . -type f ! -name exceptions.tsv ! -name dossier-entities.txt ! -name '*.pyc' ! -path '*/__pycache__/*' | LC_ALL=C sort | while read -r f; do
+  printf '%s\n' "$f"; shasum -a 256 "$f" | cut -d' ' -f1
+done | shasum -a 256 | cut -d' ' -f1

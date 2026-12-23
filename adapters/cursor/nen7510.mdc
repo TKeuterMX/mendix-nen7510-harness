@@ -1,0 +1,7 @@
+---
+description: NEN 7510 rules for this Mendix app
+alwaysApply: true
+---
+Follow AGENTS.md in the repository root; it holds the rules for this Mendix app under NEN 7510, with the reason for each.
+Cursor has no local hooks here: the CI pipeline enforces the hard rules and blocks the merge.
+Run `checks/check.sh` before you call work done.

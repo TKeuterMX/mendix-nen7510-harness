@@ -1,0 +1,374 @@
+# NEN 7510 harness for Mendix + AI
+
+A ready-to-use, prescriptive basis for building Mendix apps with AI coding agents in Dutch healthcare under **NEN 7510**, **NEN 7513** and **NEN 7512**. Install it into a Mendix app project and you get:
+- the rules the agent follows;
+- the guardrails it cannot cross;
+- automated checks on the Mendix model;
+- CI that a pull request cannot weaken;
+- the evidence your auditor asks for.
+
+As much as possible is taken off your hands. Where there is a real choice, you make it explicitly, and the choice itself is recorded as audit evidence.
+
+> **There is no such thing as a NEN 7510-certified app.** NEN 7510 certifies the *organisation* that builds and runs an app, for a scope (NEN: "Een los softwareproduct kan geen NEN 7510-certificaat krijgen"). This harness makes the development part of that organisation's ISMS concrete, enforced and provable.
+
+**Status:** work in progress (December 2026).
+- **Tooling:** only the official, platform-supported Mendix CLI (`mendix`, 0.9.0-beta). Apps on Mendix 11.12 and later.
+- **Test status:**
+  - 25 model rules (NEN001–NEN031), with one fixture app per defect class.
+  - 61 tool tests.
+  - All green: `tests/all.sh`.
+
+---
+
+## Contents
+1. [Why this exists](#1-why-this-exists)
+2. [What you get](#2-what-you-get)
+3. [Quick start](#3-quick-start)
+4. [The choices you make](#4-the-choices-you-make)
+5. [How a team works with it](#5-how-a-team-works-with-it)
+6. [The checks (rule reference)](#6-the-checks-rule-reference)
+7. [Exceptions and the dossier lock file](#7-exceptions-and-the-dossier-lock-file)
+8. [Answering the auditor](#8-answering-the-auditor)
+9. [What is enforced where (per AI tool)](#9-what-is-enforced-where-per-ai-tool)
+10. [CI: checks a pull request cannot weaken](#10-ci-checks-a-pull-request-cannot-weaken)
+11. [Companion module: NEN7513InzageLog](#11-companion-module-nen7513inzagelog)
+12. [Optional add-ons](#12-optional-add-ons)
+13. [Limitations and known gaps](#13-limitations-and-known-gaps)
+14. [Repository layout](#14-repository-layout)
+15. [Testing and updating the harness](#15-testing-and-updating-the-harness)
+16. [Design sources](#16-design-sources)
+17. [FAQ](#17-faq)
+18. [License and disclaimer](#18-license-and-disclaimer)
+
+---
+
+## 1. Why this exists
+- **Healthcare organisations must be able to *show* that they work according to NEN 7510.** A certificate is not mandatory, but an independent assessment is. In May 2026 the Dutch inspectorate (IGJ) found that only **6 of 87** larger mental-healthcare organisations it examined could demonstrate this.
+- **AI coding agents speed up building, but not secure building.** In Veracode's 2025 study, 45% of AI-generated code samples contained an OWASP Top 10 flaw. Reviewers then face bigger changes, written faster.
+- **Mendix removes whole classes of flaws, not all of them.** The platform handles injection and XSS, hosting, encryption and backups. The decisions that matter most in healthcare stay with the team: who may read which patient's record, whether every view is logged, and how emergency access works.
+  - *Measured while building this harness:* `mendix app check` reports **0 errors** on a test app full of exactly these security defects. The NEN rules in this harness catch all of them.
+- **Auditors ask for evidence over time, not intentions.** They want to see design, existence, operating effectiveness and improvement (*opzet, bestaan, werking, verbetering*). Most teams have to reconstruct that evidence before every audit. This harness produces it as a by-product of working.
+
+## 2. What you get
+| Layer | What | Where (in your app project) |
+|---|---|---|
+| **Instructions** | Short rules for the agent, each with its reason and control number. Nine skills with building patterns: access model on the treatment relationship, NEN 7513 inzage logging, break-the-glass, synthetic test data, integrations (NEN 7512), intent → spec, verify, continuity, user lifecycle. | `AGENTS.md`, `CLAUDE.md`, `.claude/skills/` |
+| **Enforcement** | Deny rules and hooks: no secrets, no real BSNs in prompts, commands or files, no force-push, no push to main, no merge, no edits to checks, CI, tools, acceptance tests or recorded choices. A Stop hook sends the agent back while checks fail. | `.claude/settings.json`, `.claude/hooks/` |
+| **Checks** | One command, about 6 seconds on a small app. It runs `mendix app check` with security recommendations, 25 NEN rules on the Mendix model and a BSN scan, and writes text, JSON and SARIF. | `checks/check.sh` |
+| **CI and review** | The checks run from the *pinned harness version*, so a PR cannot weaken them. A fresh agent reviews first, against risk tiers. CODEOWNERS covers the critical paths, and AI-written commits must carry an `Assisted-by` trailer. | `.github/` (or GitLab / Azure DevOps), `REVIEW.md`, `CODEOWNERS` |
+| **Evidence** | Recorded choices and owners. A generated development dossier (5W+H per control, SoA lines). Per-release evidence packs with hashes. Audit queries with repeatable sampling. A quarterly report for management review. | `keuzes.md`, `tools/`, `docs/` |
+| **Policy templates** (Dutch) | Development policy incl. AI, supplier register, test-data policy, log review, incident procedure (Cbw and GDPR deadlines), RACI, training record | `beleid/` |
+
+Every part maps to a control, and the map says honestly how hard each guarantee is: [docs/CONTROL-MAP.md](docs/CONTROL-MAP.md).
+
+## 3. Quick start
+
+**Prerequisites:** macOS or Linux, `bash`, `git`, `python3`. You also need the official Mendix CLI `mendix` 0.9.0-beta. `gh` is optional, for GitHub review data in the evidence. To build and run the app you also need a JDK and MxBuild; `mendix toolchain` handles those.
+
+```sh
+# 1. Install the official Mendix CLI (pinned)
+curl -fsSL https://artifacts.rnd.mendix.com/mendix-cli/channels/install.sh | sh -s -- --version 0.9.0-beta
+
+# 2. Get the harness
+git clone <this repository> ~/Mendix/nen7510-harness
+
+# 3. Create an app (or use your existing 11.12+ app)
+mendix app create --target-version 11.18 --app-name ZorgApp --output-dir ~/work/zorg-app
+
+# 4. Install the harness into it: you answer every choice, there are no defaults
+~/Mendix/nen7510-harness/bin/setup ~/work/zorg-app
+
+# 5. Check, and generate your development dossier
+cd ~/work/zorg-app
+checks/check.sh
+tools/dossier
+```
+
+**Next steps:**
+1. Mark every entity that holds patient data with `[NEN7513]` in its documentation, and list it in `checks/dossier-entities.txt`.
+2. Commit everything in one pull request with two reviewers.
+3. Using Claude Code? Add the user-level settings in [docs/claude-code-user-settings.md](docs/claude-code-user-settings.md). Auto mode rules and the sandbox live in your own settings, not in the repo. The same file has a four-step smoke test that proves the guardrails work.
+
+To run setup without prompts (for example in a script), pass every choice with `--set key=value`. Section 4 lists the keys.
+
+## 4. The choices you make
+`bin/setup` asks each question and accepts no default, because your auditor will ask about each one. It writes the answers to `keuzes.md` (Dutch, human-readable, including the consequences of your choices) and to `.nen7510-choices` (machine-readable). Changing a choice later is tier *critical*: it needs a pull request approved by a CODEOWNER.
+
+| Key | Question | Options |
+|---|---|---|
+| `ai_tool` | Which AI tool does the team use? | `claude-code`, `github-copilot`, `cursor`, `maia-only` |
+| `model_access` | How does the tool reach the model? | `enterprise-zdr`, `own-gateway`, `azure-openai-eu`, `bedrock-eu`, `vertex-eu`, `maia` |
+| `hosting` | Where does the app run? | `mendix-cloud`, `private-cloud`, `on-premises` |
+| `vcs_ci` | Where are code and CI? | `github`, `gitlab`, `azure-devops`, `team-server` (no CI: weaker) |
+| `log_store` | Where is the NEN 7513 inzage log kept? | `app-entity`, `advanced-audit-trail`, `siem` |
+| `idp` | How do staff sign in? | `entra-id`, `other-oidc`, `saml` |
+| `anonymous` | May the app be used without signing in? | `no`, `yes` (with a recorded reason) |
+| `review` | Who reviews every pull request first? | `claude-code-action`, `copilot-review`, `human-only` |
+| `qsm` | Use QSM (paid Mendix add-on)? | `no`, `yes` |
+| `profile` | Which care profile fits the organisation? | `klein`, `middel`, `ziekenhuis` |
+| `rto` / `rpo` | Maximum downtime / data loss | `1h` `4h` `24h` `72h` / `15m` `1h` `24h` |
+| `owner`, `owner_product`, `owner_security`, `owner_privacy`, `owner_dev`, `owner_management` | Who owns what | free text (names or handles) |
+
+**What the choices change:**
+- **`ai_tool`** decides whether hooks and deny rules apply. Only Claude Code has them; with other tools CI is the hard control.
+- **`vcs_ci`** decides which pipeline is installed.
+- **`hosting`** decides which controls the dossier marks "n.v.t., omdat de leverancier…".
+- **`profile`** sets the frequencies below. They are proposals, so set your own in your ISMS.
+
+| Activity | klein | middel | ziekenhuis |
+|---|---|---|---|
+| Review of emergency access (break-the-glass) | weekly | every working day | daily, within 1 working day of each use |
+| Sample review of the inzage log | quarterly | monthly | monthly, plus targeted checks on VIP records |
+| Access recertification | half-yearly | quarterly for critical roles, half-yearly otherwise | quarterly |
+| Pentest | yearly and after a major change | yearly and after a major change | yearly and before every release that changes access, integrations or authentication |
+| Restore test | yearly | half-yearly | quarterly |
+| Management review | yearly | yearly | half-yearly |
+| Exception review | quarterly | monthly | monthly |
+
+## 5. How a team works with it
+People own intent, approval, merges and releases. The agent drafts, builds, checks and prepares.
+
+```
+ intent.md ──► spec.md ──► build ──► checks/check.sh ──► verify ──► pull request ──► review ──► merge ──► release
+  (person      (agent,      (agent,    (Stop hook sends    (walk the    (PR template,   (fresh agent   (person)   (person: tools/evidence,
+   accepts)     person       mendix     the agent back     flow per     Assisted-by)    first, then                 approver, rollback plan)
+                signs off)   CLI)       until green)       role)                        1–2 people)
+```
+
+1. **Intent.** The agent drafts `docs/intent.md` (who, what, why, risk tier). A person accepts it or closes it.
+2. **Spec.** The `intent-spec` skill writes `docs/spec.md`. Its sections are mandatory, so security, privacy and logging are decided before the build:
+   - access matrix: roles × entities, with the XPath scope;
+   - NEN 7513 logging;
+   - privacy and DPIA;
+   - integrations and their NEN 7512 trust level;
+   - acceptance tests, including negative security cases.
+
+   A person signs off. The acceptance tests go into `tests/acceptance/`, which the agent may not edit.
+3. **Build.** The agent builds with the official Mendix CLI, following the skills.
+4. **Check.** `checks/check.sh` runs. The Stop hook sends the agent back while it fails, at most three times, then hands over to a person.
+5. **Verify.** The `verify` skill: run the app, sign in as each affected role with synthetic users, and walk the flow. Check that a patient without a treatment relationship is invisible, and that opening a record wrote an inzage event.
+6. **Pull request.** Small, one intent per branch. AI commits carry `Assisted-by: <tool> <model>`. The PR template asks for the risk tier and the evidence.
+7. **Review.** The tier follows from the paths touched, not from the author. A fresh agent reviews first against `REVIEW.md` (at most five nits). Then one person reviews, or two for tier *critical*, one of them a CODEOWNER.
+8. **Release.** A person approves and deploys. `tools/evidence <version> --approver … --target … --rollback "…"` writes the release evidence. Follow `docs/releasechecklist.md`.
+
+**Risk tiers** (`REVIEW.md`):
+
+| Tier | Examples | Human review |
+|---|---|---|
+| exploration | prototypes on a branch that never merges; docs | none |
+| routine | pages, layout, texts, non-patient entities | one person |
+| critical | roles, access rules, XPath, strict mode, security level, logging, break-the-glass, services, custom Java/JavaScript, `keuzes.md`, `.claude/`, `checks/`, CI | two people, one a CODEOWNER |
+
+## 6. The checks (rule reference)
+`checks/check.sh [--fast] [--json file] [--sarif file] [app-dir]` exits 0 on pass, 1 on findings and 2 on a tool error. It runs:
+- `mendix app check` with best-practice and security recommendations. Its errors fail the run; its warnings are reported but do not fail it.
+- The NEN rules: read-only Scheme scripts run through `mendix script run`.
+- The BSN scan of every git-tracked text file.
+
+Rules look at the app's own modules, plus the `NEN7513InzageLog` module even when it comes from the Marketplace. Dossier entities are the ones whose documentation contains `[NEN7513]`.
+
+| Rule | Severity | Detects | Control |
+|---|---|---|---|
+| NEN001 | error | Persistent entity without access rules | 8.3 |
+| NEN002 | error | Dossier entity read by a role without any XPath constraint (rules add up, so one open rule shows every row) | 8.3 |
+| NEN003 | error | Strict mode off: the client could send any XPath retrieve and bypass the logged data sources | 8.3 |
+| NEN004 | error | Security level not Production | 8.3 |
+| NEN005 | warning | Anonymous access on | 8.5 |
+| NEN006 | error | Demo users enabled | 8.5 |
+| NEN007 | error | Published REST or OData service without authentication | 8.26 |
+| NEN008 | error | Constant named like a secret with a default value (the value is never printed) | 8.9, 5.17 |
+| NEN009 | error | Page or snippet reads a dossier entity directly (database/XPath source) instead of through a logging microflow | 8.15, NEN 7513 |
+| NEN010 | error | Data source on a dossier entity that is a nanoflow, does not call the inzage log, or calls it fail-open | 8.15, NEN 7513 |
+| NEN011 | warning | Java or JavaScript actions (escape the model's protection; need a recorded reason) | 8.28 |
+| NEN012 | error | Microflow callable by a user role retrieves dossier data without entity access (incl. association retrieves) | 8.3 |
+| NEN013 | error | Dossier-like entity without the tag, or tagged set ≠ `checks/dossier-entities.txt` | 5.12, NEN 7513 |
+| NEN014 | error | Anonymous (guest) role can read dossier data | 8.3, 8.5 |
+| NEN015 | error | Read rule on a dossier entity whose XPath does not involve `[%CurrentUser%]` (no treatment-relationship scoping) | 8.3 |
+| NEN016 | error | Published OData exposes a dossier entity without a read microflow, so the exchange is not logged | 8.15, NEN 7513 |
+| NEN017 | error | Published SOAP web service without authentication | 8.26, 8.5 |
+| NEN018 | error | Service entry point (REST, SOAP, OData) retrieves dossier data without entity access | 8.3, 8.26 |
+| NEN019 | error | Offline profile synchronises dossier data to the device | 8.1, 8.3 |
+| NEN020 | error | Excel/CSV export on a grid over dossier data (classic grid and Data grid 2) | 8.12, NEN 7513 |
+| NEN021 | error | Test, seed or demo module reachable in production | 8.31, 8.33 |
+| NEN022 | error | Consumed service over `http://` or with a literal password | 8.24, 8.9 |
+| NEN024 | warning | Role design that widens access (`manageAllRoles` on a non-admin role, guest sharing a clinical module role) | 5.15, 5.18 |
+| NEN026 | error | A user role can create, change or delete inzage-log records | 8.15, NEN 7513 |
+| NEN031 | error | Password hashing other than BCrypt, or strict page URL check off | 8.5, 8.24 |
+| BSN001 | error | A 9-digit number that passes the elfproef, near a patient word, in a tracked file (test BSNs starting with 999 pass) | 5.34, 8.33 |
+| EXC001 / EXC002 | error | Expired / incomplete exception | 8.25 |
+
+The rule numbers have gaps (NEN023, NEN025, NEN027–NEN030) on purpose: those numbers are reserved for rules on the roadmap. Each rule file starts with a header that gives its control and the reason for it.
+
+## 7. Exceptions and the dossier lock file
+- **`checks/exceptions.tsv`** is the exceptions register: rule, target, reason, owner, approver and expiry date.
+  - A matching finding is reported as `excepted`, does not fail the run, and shows up as a suppression in SARIF.
+  - An expired row (EXC001) or an incomplete row (EXC002) fails the run, and the finding it covered counts again.
+  - Typical use: a privacy-officer role that must read every record for log review (NEN015).
+- **`checks/dossier-entities.txt`** lists every dossier entity. It must match the tags exactly, so nobody, human or agent, can switch rules off by quietly removing a `[NEN7513]` tag.
+- **Protection:** the agent cannot edit either file (deny rule), and both are CODEOWNER paths. Exceptions appear in the release evidence and the quarterly report.
+
+## 8. Answering the auditor
+No new log store is introduced: git history, pull requests and reviews, CI results, the release evidence and the app's inzage log are the system of record. The tools make them readable and queryable.
+
+| The auditor asks | You run | You show |
+|---|---|---|
+| *How do you meet control X?* (design, *opzet*) | `tools/dossier` | `docs/nen7510-ontwikkeldossier.md`: per control a 5W+H description (wie, wat, waar, wanneer, waarom, hoe), owners, frequencies, the evidence location, and SoA lines incl. "n.v.t., omdat …". It also states what the harness does *not* cover. |
+| *Show that it was in place in this release* (existence, *bestaan*) | `tools/evidence <version> --approver … --target … --rollback "…"` | `docs/releases/<version>/summary.md` and `manifest.json` (committed), plus `evidence.zip` (release attachment). The zip holds: check results (JSON, SARIF), changes since the previous release with authors, reviewers, approvals and `Assisted-by` trailers, the role matrix and its diff against the previous release, the SBOM, exceptions, `keuzes.md` and the release record. Everything is hashed. |
+| *Show that it worked over the period* (operating effectiveness, *werking*) | `tools/audit changes --path critical --since …`, `tools/audit ai`, `tools/audit exceptions --expired`, `tools/audit releases`, `tools/audit steekproef --period 2027-01-01..2027-06-30 --n 5` | Changes to critical paths with their reviewers. AI changes with their review count. A repeatable random sample (with seed) of releases, checked item by item the way an auditor would. `tools/audit verify <version>` recomputes all hashes and names any file that changed. |
+| *Show that you improve* (PDCA, *verbetering*) | `tools/kwartaalrapport --quarter 2027Q1` | Trends in findings and exceptions, review coverage, AI share, log reviews and break-the-glass reviews done versus what the profile requires, open improvement actions, and the input for management review (NEN 7510-1 9.3). |
+
+Log reviews done in the app are exported by the companion module as CSV (`date,type,reviewer,outcome`) into `docs/logreview/`, where the quarterly report counts them. This matters because logging alone does not satisfy NEN 7513: someone has to look. Research in Dutch hospitals found emergency access logged in 87.5% of cases but reviewed regularly in only 28.6%.
+
+**Where the release evidence lives:** the summary and the manifest (with the zip's hash) are committed, so they last as long as the repository. The full zip is a release attachment. CI artifacts expire too soon for a three-year certification cycle.
+
+## 9. What is enforced where (per AI tool)
+| | Claude Code | GitHub Copilot / Cursor | Maia only | Cloud threads / Projects |
+|---|---|---|---|---|
+| `AGENTS.md` rules and skills | yes | yes (adapter points to `AGENTS.md`) | no (Studio Pro) | yes |
+| Deny rules and hooks (BSN guard, Stop hook) | yes | **no** | no | **no** |
+| `checks/check.sh` | locally and in CI | in CI (run locally by hand) | in CI | in CI |
+| Pinned CI checks, CODEOWNERS, branch protection | yes | yes | yes | yes |
+
+Only CI and code-owner review apply to every tool and every person. Do not merge without them.
+
+## 10. CI: checks a pull request cannot weaken
+- **Pinned harness.** `.nen7510-harness` records the harness version, its repository and a hash of `checks/`. The CI job does four things:
+  1. installs the pinned Mendix CLI and verifies the installer's sha256;
+  2. clones the harness at the pinned version;
+  3. recomputes the hash of the project's `checks/` and fails on a mismatch;
+  4. runs the **harness's own copy** of the checks, with the project's exceptions and dossier list.
+- **Hardening.** GitHub Actions are pinned to commit SHAs. AI-looking commits without an `Assisted-by` trailer fail the job.
+- **Platform files:**
+  - GitHub: `.github/workflows/nen7510-checks.yml` (SARIF to code scanning), and optionally `claude-review.yml`.
+  - GitLab: `.gitlab-ci.yml`.
+  - Azure DevOps: `azure-pipelines.yml`.
+  - Team Server only: a pre-push hook. That is weaker, because it can be skipped; record reviews per release.
+
+**Set this up in your platform** (the harness cannot do it for you):
+- [ ] Branch protection on `main`: pull request required, the check job required by name, code-owner review, resolved conversations, up-to-date branch, also for admins.
+- [ ] Deploy keys and production secrets only in an environment that the default branch alone can use.
+- [ ] `CODEOWNERS` with real handles (setup fills in what you gave it).
+
+## 11. Companion module: NEN7513InzageLog
+A separate Mendix module (Marketplace, in preparation; Mendix 11.12+). It logs viewing, searching and exchanging of patient data on the server.
+
+- **Microflows:** `Log_Inzage`, `Log_Zoekactie`, `Log_Uitwisseling` and `Log_Gebeurtenis`.
+- **Fields:** the NEN 7513 fields, with masked display of the identifier.
+- **Integrity:**
+  - Append-only, also against the app's own microflows, through a before-commit guard.
+  - Fail-closed: if logging fails, the caller's transaction rolls back.
+  - Emergency access without a reason and exchange without a receiver are refused.
+- **Review queue:** for the reviewer role, with emergency access first, plus `Steekproef_Maken` for samples. Reviews are append-only, and nobody may review their own access.
+- **"Wie zag dit dossier":** an overview for auditors and reviewers. Each lookup is itself logged.
+- **CSV export** of reviews for the quarterly report.
+- **Storage:** `LogStore` is `AppEntity` (default) or `Forward` (asynchronous POST to your SIEM with retry). With Advanced Audit Trail, the commit is captured as well.
+- **Retention:** a scheduled cleanup that deletes only when explicitly switched on, and logs every run.
+
+The harness rules NEN009, NEN010, NEN016 and NEN026 expect this module, or your own module with the same shape. The module itself passes all harness checks with 0 errors and 0 warnings.
+
+## 12. Optional add-ons
+These are paid Mendix products. The harness works fully without them.
+- **Advanced Audit Trail:** unchangeable, searchable storage (Kafka/OpenSearch) for change history and for the inzage events.
+- **QSM (Sigrid):** quality and security monitoring, including OWASP Top 10 risks. With `qsm=yes`, `keuzes.md` reminds you to add the QSM report to each release's evidence.
+
+## 13. Limitations and known gaps
+These are stated plainly so that nobody has to find them for you:
+- **Scope.** The harness covers the development side. The ISMS itself, the risk analysis, the full Statement of Applicability, HR, physical security, endpoint management and the pentest stay with the organisation.
+- **Local enforcement.** Hooks and deny rules apply only in Claude Code, and can be bypassed through creative shell commands. CI and code-owner review are the hard controls.
+- **Not yet built:**
+  - automated vulnerability scanning of JARs and widgets (OSV) and secret scanning (gitleaks) in CI;
+  - a CI runner for acceptance tests and a DAST baseline;
+  - an audit trail of agent sessions.
+- **Not lintable:**
+  - session timeout and security headers (Portal/runtime settings: use a deployment checklist);
+  - whom a workflow task targets;
+  - sudo reads inside Java or OQL (review).
+- **Rule limits:**
+  - Association retrieves are judged conservatively: flagged when either end is a dossier entity.
+  - The rules read the model, not runtime behaviour: `verify` and the pentest cover that.
+- **Review data.** It is read automatically from GitHub only (via `gh`). On other platforms, record approvals as `Reviewed-by:` trailers.
+- **Versions.** The Mendix CLI is beta (0.9.0); `docs/MENDIX-CLI-NOTES.md` records its quirks. The macOS CDN has no MxBuild 11.12, so running the module locally needs an 11.18 copy.
+- **Legal.** This is not legal advice, and certification bodies may weigh evidence differently.
+
+## 14. Repository layout
+```
+bin/setup               install into an app project (asks every choice)
+bin/checks-hash         hash of checks/ used by setup and CI
+ci/                     GitHub, GitLab, Azure DevOps and Team Server pipelines; pinned-checks.sh
+adapters/               Copilot and Cursor instructions (point to AGENTS.md)
+template/               what setup installs (dot-claude/ becomes .claude/)
+  AGENTS.md CLAUDE.md REVIEW.md
+  dot-claude/           settings.json (deny rules, hooks), hooks/, skills/ (9)
+  checks/               check.sh, nen-rules/*.scm, report.py, bsn-scan.py, exceptions.tsv, dossier-entities.txt
+  tools/                dossier, evidence, audit, kwartaalrapport (+ data/controls.json, data/profiles.json)
+  docs/                 intent, spec, components, integrations, decisions, releasechecklist
+  beleid/               Dutch ISMS policy templates
+  tests/acceptance/     protected acceptance tests
+docs/                   CONTROL-MAP.md, CONTRACTS.md, MENDIX-CLI-NOTES.md, claude-code-user-settings.md
+tests/                  fixture apps with planted defects, rule tests, tool tests (tests/all.sh)
+```
+
+## 15. Testing and updating the harness
+- **`tests/all.sh`** builds two fixture apps with the official CLI, one with a planted defect per rule variant and one clean. It asserts that every rule fires on the first and none on the second, and tests exceptions, JSON and SARIF, the BSN scan and all tools (61 tests). Use `--no-build` to reuse the fixtures.
+- **Updating a project:** pull the new harness version, then rerun `bin/setup <app> --force` with the same `--set` values (they are listed in `.nen7510-choices`). Commit the changed files and the new `.nen7510-harness` in one critical-tier pull request, and CI then checks against the new version.
+- **Adding a rule:**
+  1. add `template/checks/nen-rules/NENxxx.scm` with a header (control and why);
+  2. plant the defect in `tests/fixture/defects.scm`, keep `clean.scm` clean, and add the assertion in `tests/run.sh`;
+  3. add the rule to `docs/CONTROL-MAP.md` and `template/tools/data/controls.json`.
+
+## 16. Design sources
+- **NEN standards:** NEN 7510-1:2024 and NEN 7510-2:2024+A1:2026 (ISO/IEC 27001/27002:2022 plus healthcare additions), NEN 7513:2024 (logging, based on ISO 27789), NEN 7512.
+- **Anthropic: *The path to an AI-native SDLC: where and how to start*:**
+  - risk tiers;
+  - intent → spec;
+  - people approve merges and releases;
+  - "write a policy as a skill before you enforce it; use a hook for each rule that has no exceptions";
+  - re-run evals when a rule, skill or model changes.
+- **Anthropic: *Rethinking Claude Code best practices*:**
+  - short rule files with reasons;
+  - hard rules as deny rules, hooks and CI;
+  - one fast check script, a `verify` skill, and a Stop hook that returns with exit 2;
+  - protected enforcement files;
+  - `REVIEW.md` with a nit cap, CODEOWNERS and branch protection;
+  - cloud threads do not load hooks.
+- **Wirken (2012), *Information security in Dutch hospitals*, Utrecht University:**
+  - emergency access logged but rarely reviewed;
+  - logs read only on suspicion;
+  - record exceptions;
+  - leavers and non-payroll accounts;
+  - effort that stops after the audit.
+- **Van de Walle, Spanjers & De Wit (2006), *Stakeholder perceptions and standards for information security risks*, ISCRAM:**
+  - no group sees all risks;
+  - availability as the dominant risk;
+  - untested updates;
+  - unclear ownership.
+- **Van Welie (2024), *Legislation within cybersecurity: preparing for NIS2*, Tilburg University / BDO:**
+  - setup, existence and operating effectiveness;
+  - controls in 5W+H;
+  - supplier assurance reports;
+  - Cbw reporting deadlines;
+  - effort proportional to size.
+- **IGJ (27 May 2026):** *Inspectie maakt zich zorgen over informatiebeveiliging in de ggz*.
+- **Veracode (2025):** *GenAI Code Security Report*.
+
+## 17. FAQ
+**Is my app NEN 7510-certified once I use this?**
+No. No app can be. Your organisation can be certified, or independently assessed, for a scope that includes building and running the app. This harness supplies the development part of that evidence.
+
+**Does it replace a pentest or our ISMS?**
+No. It covers secure development, and states what remains yours.
+
+**We build in Studio Pro, partly without AI. Does it still help?**
+Yes. The checks, CI, exceptions register, evidence and tools work on any 11.12+ app, whoever or whatever changed the model. Only the agent rules and hooks are AI-specific.
+
+**Can the agent switch a rule off?**
+Not quietly. Checks, tools, CI, exceptions and the dossier list are protected in three places: by deny rules locally, by CODEOWNERS on the paths, and by the pinned hash in CI.
+
+**Why only the official Mendix CLI?**
+It is platform-supported, writes the model with Mendix's own engine, and runs the same check as Studio Pro. One engine means the checks see what Studio Pro and MxBuild see.
+
+**What does it cost to run?**
+Nothing beyond your own tools. The checks take seconds. The add-ons are optional.
+
+## 18. License and disclaimer
+MIT, see [LICENSE](LICENSE). This harness is a tool for your own risk analysis, Statement of Applicability and audit preparation. It is not legal advice, and it does not guarantee certification.

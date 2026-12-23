@@ -1,0 +1,13 @@
+# NEN 7510 checks on every pull request (8.28, 8.29, 8.32). Add this pipeline as a required build validation in the
+# branch policy of main, with required reviewers for the critical paths. The checks come from the harness version
+# pinned in .nen7510-harness, not from the pull request (see ci/pinned-checks.sh).
+trigger: [main]
+pr: ['*']
+pool: { vmImage: ubuntu-latest }
+variables: { DENO_NO_UPDATE_CHECK: "1" }
+steps:
+  - script: bash ci/pinned-checks.sh $(Build.ArtifactStagingDirectory)
+    displayName: NEN 7510 checks (pinned harness)
+  - task: PublishBuildArtifacts@1
+    condition: always()
+    inputs: { PathtoPublish: $(Build.ArtifactStagingDirectory), ArtifactName: CodeAnalysisLogs }

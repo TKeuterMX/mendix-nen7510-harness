@@ -1,0 +1,28 @@
+# Working on this Mendix app
+
+This app processes health data and falls under NEN 7510. The team's choices (AI tool, model access, hosting, CI, log store) are in `keuzes.md`; read it before you plan. Risk tiers and review rules are in `REVIEW.md`.
+
+## Tools
+- Use the official Mendix CLI (`mendix`) for every model read, change, check, build and run, through its MCP tools `read` and `apply` or `mendix script run`. One platform-supported engine writes and checks the model, so what you write is what Studio Pro and MxBuild see. Load its skills first (`mendix skills list`); `mendix-security` and `mendix-review` matter most here.
+- Skills live in `.claude/skills/<name>/SKILL.md`. Claude Code loads them by name; with other tools, read the file the rule names.
+- Run `checks/check.sh` before you call work done. CI runs the harness's pinned copy of the same checks and blocks the merge on a failure, so passing it locally saves a round trip. It takes under two minutes. Security warnings from `mendix app check` alone do not block; the NEN rules do.
+- A finding you believe is a false positive goes to a person, who may add it to `checks/exceptions.tsv` with a reason, owner, approver and expiry date. You may not edit that file, and you may not remove a `[NEN7513]` tag to make a rule pass: `checks/dossier-entities.txt` must list every tagged entity.
+- Run the app and walk the changed flow as the `verify` skill describes before you commit.
+
+## Rules, and why
+- Keep patient data out of prompts, context, files and commits. Use the `test-data` skill for synthetic patients. Real data in a prompt leaves the organisation (5.34, 8.12), and real data in test breaks 8.33.
+- Give every persistent entity access rules, and give entities with patient data row-level XPath scoping on the treatment relationship (skill `access-model-zorg`). The client API can fetch every object a role may read, whatever the pages show (8.3).
+- Keep strict mode on. Without it the client can reach objects outside your pages.
+- Let users reach dossier data only through microflows that write an inzage event (skill `inzage-logging`). NEN 7513 requires a record of who viewed which patient, and direct read access bypasses it.
+- Emergency access goes through the `break-the-glass` skill: a reason, a time limit and a log entry, reviewed afterwards.
+- Sign-in goes through the identity provider with SSO, roles follow from it, and accounts end when the person leaves (skill `user-lifecycle`). Slow or awkward security in clinical flows breeds shared accounts and workarounds, so keep it fast.
+- Flows that care depends on get a fallback and every release a rollback plan (skill `continuity`): when the app is down, care must go on.
+- Published REST, OData and SOAP services require authentication. Secrets live in constants that are set per environment, never in default values or code (8.9).
+- Write custom Java or JavaScript only with a reason in `docs/decisions/`. It escapes the model's protection against injection and XSS, so it gets a CODEOWNERS reviewer.
+- Use Marketplace modules that are Platform- or Partner-supported, or listed in `docs/components.md` with a reason (5.21, 8.28).
+- One intent per branch, small commits, and the trailer `Assisted-by: <tool> <model>` on commits you wrote. Reviewers need small, traceable changes (8.32).
+- Changes to security, access rules, logging or integrations are tier *critical* in `REVIEW.md`: propose a plan and wait for approval before you change the model.
+- People merge to main and deploy. You prepare the pull request.
+
+## New work
+Start from `docs/intent.md` (what and why). Once a person accepts it, write `docs/spec.md` with the `intent-spec` skill. The spec carries the security, privacy and NEN 7513 sections that the acceptance tests are built from.

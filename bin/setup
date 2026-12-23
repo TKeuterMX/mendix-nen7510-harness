@@ -1,0 +1,166 @@
+#!/usr/bin/env bash
+# Install the NEN 7510 harness into a Mendix app project.
+#   bin/setup <project-dir>                      ask every choice (no defaults: each one is a decision)
+#   bin/setup <project-dir> --set key=value ...  non-interactive; missing choices are still asked
+#   bin/setup <project-dir> --force              overwrite harness files that already exist
+# Writes keuzes.md (the recorded choices, audit evidence for NEN 7510 8.25), copies the template, and installs
+# the CI and tool adapter that match the choices. Bash 3.2 compatible (macOS).
+set -eu
+HARNESS="$(cd "$(dirname "$0")/.." && pwd)"
+PROJECT="${1:?usage: bin/setup <project-dir> [--set key=value ...] [--force]}"; shift
+FORCE=0; SETS=""
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --force) FORCE=1 ;;
+    --set) shift; SETS="$SETS $1" ;;
+    *) echo "unknown option $1" >&2; exit 2 ;;
+  esac; shift
+done
+[ -d "$PROJECT" ] || { echo "no such folder: $PROJECT" >&2; exit 2; }
+PROJECT="$(cd "$PROJECT" && pwd)"
+case "$PROJECT" in "$HARNESS"|"$HARNESS"/*) echo "refusing to install into the harness itself: $PROJECT" >&2; exit 2;; esac
+ls "$PROJECT"/*.mpr >/dev/null 2>&1 || echo "note: no .mpr in $PROJECT yet (create the app with: mendix app create --target-version 11.18 --output-dir $PROJECT)"
+
+# key|question|option=meaning;option=meaning...
+CHOICES='ai_tool|Welke AI-tool gebruikt het team?|claude-code=Claude Code (hooks en deny-regels dwingen lokaal af);github-copilot=GitHub Copilot (alleen instructies lokaal, CI dwingt af);cursor=Cursor (alleen instructies lokaal, CI dwingt af);maia-only=Alleen Mendix Maia in Studio Pro (geen externe agent)
+model_access|Hoe krijgt de AI-tool toegang tot het model?|enterprise-zdr=Zakelijk account van de leverancier met zero data retention;own-gateway=Eigen LLM-gateway van de organisatie;azure-openai-eu=Azure OpenAI in een EU-regio;bedrock-eu=Amazon Bedrock in een EU-regio;vertex-eu=Google Vertex AI in een EU-regio;maia=Mendix Maia (Mendix verwerkt, EU)
+hosting|Waar draait de app?|mendix-cloud=Mendix Cloud;private-cloud=Mendix on Kubernetes / Private Cloud (hosting, netwerk, back-ups en versleuteling bij u);on-premises=Eigen servers (hosting, netwerk, back-ups en versleuteling bij u)
+vcs_ci|Waar staat de code en draait de CI?|github=GitHub met GitHub Actions;gitlab=GitLab met GitLab CI;azure-devops=Azure DevOps Pipelines;team-server=Alleen Mendix Team Server, geen CI (checks alleen lokaal: zwakker, review handmatig vastleggen)
+log_store|Waar bewaart u de NEN 7513-inzagelog?|app-entity=In de app (module NEN7513InzageLog, alleen toevoegen, niet wijzigbaar door gebruikers);advanced-audit-trail=Advanced Audit Trail (betaalde Mendix-add-on, onveranderbaar in Kafka/OpenSearch);siem=Doorsturen naar uw SIEM (module stuurt events door)
+idp|Hoe loggen medewerkers in?|entra-id=Microsoft Entra ID (OIDC);other-oidc=Andere OIDC-provider;saml=SAML-provider
+anonymous|Mag de app anoniem (zonder inloggen) gebruikt worden?|no=Nee;yes=Ja, met reden in docs/decisions (bijv. publiek informatieportaal zonder patiëntdata)
+review|Wie doet de eerste review van elke pull request?|claude-code-action=Claude Code GitHub Action (/code-review en /security-review);copilot-review=GitHub Copilot code review;human-only=Alleen mensen (twee reviewers bij tier critical)
+qsm|Gebruikt u QSM (betaalde Mendix-add-on, Sigrid) voor kwaliteit en o.a. OWASP Top 10-risico'"'"'s?|no=Nee;yes=Ja, als extra stap naast checks/check.sh
+profile|Welk zorgprofiel past bij de organisatie? (bepaalt frequenties van log-review, hercertificering, pentest en hersteltest)|klein=Klein (bijv. huisartsenpraktijk, kleine ggz-aanbieder);middel=Middelgroot (bijv. ggz-instelling, VVT, revalidatie);ziekenhuis=Ziekenhuis of UMC
+rto|Hoe lang mag de app maximaal uit de lucht zijn (RTO)?|1h=1 uur;4h=4 uur;24h=24 uur;72h=72 uur
+rpo|Hoeveel gegevensverlies is maximaal acceptabel (RPO)?|15m=15 minuten;1h=1 uur;24h=24 uur (Mendix Cloud: nachtelijke back-up)'
+
+value_of() { for kv in $SETS; do case "$kv" in "$1="*) echo "${kv#*=}"; return;; esac; done; }
+RESULT=""
+ask() { # key question options
+  local key="$1" q="$2" opts="$3" v; v="$(value_of "$key")"
+  local IFS=';'; set -- $opts; unset IFS
+  if [ -n "$v" ]; then
+    for o in "$@"; do [ "${o%%=*}" = "$v" ] && { RESULT="$v|${o#*=}"; return; }; done
+    echo "invalid value $key=$v" >&2; exit 2
+  fi
+  [ -t 0 ] || { echo "missing choice $key (pass --set $key=<option>); options: $(for o in "$@"; do printf '%s ' "${o%%=*}"; done)" >&2; exit 2; }
+  echo; echo "$q"; local i=1; for o in "$@"; do echo "  $i) ${o#*=}"; i=$((i+1)); done
+  local n; while :; do printf 'Kies 1-%d: ' $#; read -r n
+    case "$n" in ''|*[!0-9]*) continue;; esac
+    [ "$n" -ge 1 ] && [ "$n" -le $# ] && break; done
+  eval "local o=\${$n}"; RESULT="${o%%=*}|${o#*=}"
+}
+
+WHO="$(git -C "$PROJECT" config user.name 2>/dev/null || whoami)"; TODAY="$(date +%F)"
+OWNER="$(value_of owner)"; if [ -z "$OWNER" ] && [ -t 0 ]; then printf '\nCODEOWNER voor kritieke paden (bijv. @team-security of @naam): '; read -r OWNER; fi
+OWNER="${OWNER:-@REPLACE-ME}"
+ask_text() { local v; v="$(value_of "$1")"; if [ -z "$v" ] && [ -t 0 ]; then printf '%s: ' "$2"; read -r v; fi; echo "${v:-@REPLACE-ME}"; }
+OWNER_PRODUCT="$(ask_text owner_product 'Product owner van de app (naam of @handle)')"
+OWNER_SECURITY="$(ask_text owner_security 'Security officer / CISO (naam of @handle)')"
+OWNER_PRIVACY="$(ask_text owner_privacy 'Privacy officer / FG die de inzagelog controleert (naam of @handle)')"
+OWNER_DEV="$(ask_text owner_dev 'Lead ontwikkelaar of bouwpartner (naam of @handle)')"
+OWNER_MANAGEMENT="$(ask_text owner_management 'Directie / eindverantwoordelijke ISMS (naam)')"
+ROWS=""; ENV=""
+while IFS= read -r line <&3; do
+  [ -z "$line" ] && continue
+  key="${line%%|*}"; rest="${line#*|}"; q="${rest%%|*}"; opts="${rest#*|}"
+  ask "$key" "$q" "$opts"; val="${RESULT%%|*}"; meaning="${RESULT#*|}"
+  ROWS="$ROWS| $q | \`$val\` | $meaning | $WHO | $TODAY |
+"; ENV="$ENV$key=$val
+"
+done 3<<EOF
+$CHOICES
+EOF
+get() { echo "$ENV" | sed -n "s/^$1=//p"; }
+
+copy() { # src dst
+  if [ -e "$2" ] && [ $FORCE -eq 0 ]; then echo "  kept     ${2#$PROJECT/}"; return; fi
+  mkdir -p "$(dirname "$2")"; cp -R "$1" "$2"; echo "  written  ${2#$PROJECT/}"
+}
+echo; echo "Installing into $PROJECT"
+cd "$HARNESS/template"
+find . -type f | sed 's|^\./||' | while read -r f; do
+  dst="${f/#dot-claude\//.claude/}"
+  case "$dst" in .claude/settings.json|.claude/hooks/*) [ "$(get ai_tool)" = claude-code ] || continue;; CLAUDE.md) [ "$(get ai_tool)" = claude-code ] || continue;; esac
+  copy "$HARNESS/template/$f" "$PROJECT/$dst"
+done
+chmod +x "$PROJECT"/.claude/hooks/*.sh "$PROJECT"/checks/*.sh "$PROJECT"/tools/dossier "$PROJECT"/tools/evidence "$PROJECT"/tools/audit "$PROJECT"/tools/kwartaalrapport 2>/dev/null || true
+
+case "$(get ai_tool)" in
+  github-copilot) copy "$HARNESS/adapters/copilot/copilot-instructions.md" "$PROJECT/.github/copilot-instructions.md" ;;
+  cursor) copy "$HARNESS/adapters/cursor/nen7510.mdc" "$PROJECT/.cursor/rules/nen7510.mdc" ;;
+esac
+case "$(get vcs_ci)" in
+  github) copy "$HARNESS/ci/github/nen7510-checks.yml" "$PROJECT/.github/workflows/nen7510-checks.yml"
+          copy "$HARNESS/ci/github/pull_request_template.md" "$PROJECT/.github/pull_request_template.md"
+          [ "$(get review)" = claude-code-action ] && copy "$HARNESS/ci/github/claude-review.yml" "$PROJECT/.github/workflows/claude-review.yml" ;;
+  gitlab) copy "$HARNESS/ci/gitlab/.gitlab-ci.yml" "$PROJECT/.gitlab-ci.yml"; copy "$HARNESS/ci/pinned-checks.sh" "$PROJECT/ci/pinned-checks.sh" ;;
+  azure-devops) copy "$HARNESS/ci/azure-devops/azure-pipelines.yml" "$PROJECT/azure-pipelines.yml"; copy "$HARNESS/ci/pinned-checks.sh" "$PROJECT/ci/pinned-checks.sh" ;;
+  team-server) copy "$HARNESS/ci/team-server/pre-push" "$PROJECT/.githooks/pre-push"; git -C "$PROJECT" config core.hooksPath .githooks 2>/dev/null || true ;;
+esac
+
+CO="$PROJECT/CODEOWNERS"; [ "$(get vcs_ci)" = github ] && CO="$PROJECT/.github/CODEOWNERS"
+if [ ! -e "$CO" ] || [ $FORCE -eq 1 ]; then mkdir -p "$(dirname "$CO")"; cat > "$CO" <<EOF
+# Critical paths (REVIEW.md, tier critical): a CODEOWNER must approve.
+/keuzes.md            $OWNER
+/REVIEW.md            $OWNER
+/AGENTS.md            $OWNER
+/CLAUDE.md            $OWNER
+/.claude/             $OWNER
+/checks/              $OWNER
+/tests/acceptance/    $OWNER
+/.github/             $OWNER
+/ci/                  $OWNER
+/.gitlab-ci.yml       $OWNER
+/azure-pipelines.yml  $OWNER
+/tools/               $OWNER
+/.nen7510-harness     $OWNER
+/javasource/          $OWNER
+/javascriptsource/    $OWNER
+EOF
+echo "  written  ${CO#$PROJECT/}"; fi
+
+if [ ! -e "$PROJECT/keuzes.md" ] || [ $FORCE -eq 1 ]; then cat > "$PROJECT/keuzes.md" <<EOF
+# Keuzes voor dit ontwikkelteam
+
+Vastgelegd met \`bin/setup\` van de NEN 7510-harness op $TODAY door $WHO. Elke keuze is een bewust besluit,
+zonder standaardwaarde. Dit bestand is bewijs voor NEN 7510 8.25 (veilige ontwikkelcyclus) en 5.19–5.23
+(leveranciers). Wijzigen is tier *critical* (REVIEW.md): via een pull request met akkoord van een CODEOWNER ($OWNER).
+
+| Keuze | Waarde | Betekenis | Gekozen door | Datum |
+|---|---|---|---|---|
+$ROWS
+## Eigenaren
+| Rol | Wie |
+|---|---|
+| CODEOWNER kritieke paden | $OWNER |
+| Product owner | $OWNER_PRODUCT |
+| Security officer | $OWNER_SECURITY |
+| Privacy officer (controle inzagelog, noodtoegang) | $OWNER_PRIVACY |
+| Lead ontwikkelaar / bouwpartner | $OWNER_DEV |
+| Directie (ISMS) | $OWNER_MANAGEMENT |
+
+## Gevolgen
+$( [ "$(get hosting)" != mendix-cloud ] && echo "- Hosting buiten Mendix Cloud: hosting, netwerk, back-ups en versleuteling (7.x, 8.13, 8.20–8.24) vallen onder uw eigen ISMS." )
+$( [ "$(get vcs_ci)" = team-server ] && echo "- Geen CI: checks/check.sh draait alleen lokaal (pre-push hook). Leg review en akkoord per release vast in docs/releases/." )
+$( [ "$(get ai_tool)" != claude-code ] && { [ "$(get vcs_ci)" = team-server ] && echo "- $(get ai_tool) zonder CI: geen lokale hooks of deny-regels en geen pijplijn; alleen de pre-push hook (overslaanbaar). Overweeg CI." || echo "- $(get ai_tool): geen lokale hooks of deny-regels; de CI-pijplijn is de enige harde controle."; } )
+$( [ "$(get anonymous)" = yes ] && echo "- Anonieme toegang: leg in docs/decisions/ vast welke data anoniem bereikbaar is en waarom er geen patiëntdata bij zit." )
+$( [ "$(get qsm)" = yes ] && echo "- QSM: voeg de QSM-scan toe aan de releasestap en bewaar het rapport in de bewijsmap." )
+- Inzagelog: \`$(get log_store)\`. Bewaartermijn en wie de log controleert: vastleggen in beleid/logcontrole.md.
+EOF
+awk 'NF||!b{print} {b=!NF}' "$PROJECT/keuzes.md" > "$PROJECT/keuzes.md.tmp" && mv "$PROJECT/keuzes.md.tmp" "$PROJECT/keuzes.md"
+echo "  written  keuzes.md"; fi
+
+printf '%sowner_codeowner=%s\nowner_product=%s\nowner_security=%s\nowner_privacy=%s\nowner_dev=%s\nowner_management=%s\n' "$ENV" "$OWNER" "$OWNER_PRODUCT" "$OWNER_SECURITY" "$OWNER_PRIVACY" "$OWNER_DEV" "$OWNER_MANAGEMENT" > "$PROJECT/.nen7510-choices"
+HV="$(git -C "$HARNESS" describe --tags --always --dirty 2>/dev/null || echo unversioned)"
+HR="$(git -C "$HARNESS" remote get-url origin 2>/dev/null || echo "")"
+CS="$(bash "$HARNESS/bin/checks-hash" "$PROJECT/checks")"
+printf 'version=%s\nrepo=%s\nchecks_sha256=%s\n' "$HV" "$HR" "$CS" > "$PROJECT/.nen7510-harness"
+echo "  written  .nen7510-harness (harness $HV)"
+echo
+echo "Done. Next steps:"
+echo "  -  Read keuzes.md and commit it with the harness files (one pull request, two reviewers)."
+[ "$(get ai_tool)" = claude-code ] && echo "  -  Claude Code: add the user settings from $HARNESS/docs/claude-code-user-settings.md to ~/.claude/settings.json (auto mode rules and sandbox live there, not in the repo)."
+echo "  -  Run: checks/check.sh   (must pass before the first AI change)"
+echo "  -  Mark entities with patient data with [NEN7513] in their documentation; the checks key on it."

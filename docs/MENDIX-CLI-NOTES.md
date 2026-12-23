@@ -1,0 +1,40 @@
+# Mendix CLI notes (0.9.0-beta, Mendix 11.18), found while writing the NEN rules
+
+Each note names the failure it avoids.
+- A script cannot print (`display`/`newline` give MML0007). Use `(show ...)` and run with `--lines-only --value`; piped output is otherwise the `(run ...)` datum and nothing parses.
+- `mendix script run` files start with `(import (scheme base) (mendix))` (else MML1005).
+- Scheme has no exceptions: one failing rule ends the run. `check.sh` runs all rules at once and, only on failure, reruns each alone, so one broken rule never hides the others' findings.
+- `service-view` leaves the `(authentication)` clause out for an unauthenticated OData service (REST prints it empty). Read the `authenticationTypes` property instead; absent means none.
+- `mendix app check --sarif` writes two runs (storage and diagnostics): read every run, not `runs[0]`.
+- `mendix app check` reports 0 errors on an app full of security defects; its warnings catch a few. The NEN rules are what fail the build.
+- `find-name` matches fuzzily: never use it to resolve a called flow; key a table on `qualified-name`.
+- Reading `defaultValue` of a constant returns the real secret: never put it in a message.
+- `create-microflow!` wants `(returns (list E))` in lower case; page text is `dynamic-text`.
+- `diagnostics` needs a target argument; scripts are checked before they run, so the error shows up front.
+- Bigger apps: pass `--output-limit`, `--time` and `--fuel` (defaults 18,000 characters and 60 s).
+- `(posture-view)` reports strict mode as a finding only at Production; NEN003 fails on strict mode off at any level.
+- The classic data grid's database source is `Pages$GridXPathSource`, which is NOT a subtype of `Pages$XPathSourceBase`: a rule that walks only XPathSourceBase misses every classic grid (NEN009 did until 2026-12-23). Use both (`nen-xpath-sources`).
+- A page's nanoflow source holds the flow directly in `nanoflow`; a microflow source holds it in `microflowSettings -> microflow`. Reading `nanoflowSettings` returns #f silently.
+- There is no `create-nanoflow!`: write `(create-microflow! 'M '(nanoflow Name ...))`.
+- `create-consumed-rest-service!` refuses a literal credential (good). To plant one in a fixture, transform `authenticationScheme -> password` to `(Rest$StringValue (value "..."))` afterwards.
+- `(named name list)` takes the name first; the other order fails with "elements must be a list of references".
+- `create-document!` takes a module symbol (`'Zorg`) as place, not the domain model unit ("A DomainModel holds no ..."). A published SOAP service is `WebServices$PublishedWebService` with `versionedServices -> WebServices$VersionedService (headerAuthentication None|UsernamePassword|Custom)`; there is no high-level form for it.
+- Raw widget data works in `add-widget!` (`'(Pages$DataGrid ... (controlBar (Pages$GridControlBar (items (Pages$DataGridExportToExcelButton ...)))))`), but widget constructors such as `action-button` are procedures: call them unquoted.
+- Password hashing is `(setting 'hashAlgorithm)` (RuntimeSettings: BCrypt SSHA256 SHA256 MD5); `set-setting!` changes it. `strictPageUrlCheck` sits on ProjectSecurity.
+- `set-properties!` on a module sets `fromAppStore` without reading its documents: how the fixture fakes a Marketplace module.
+- Data grid 2 has no export button of its own: export is a nanoflow calling the JavaScript action `DataWidgets.Export_To_Excel`; its widgetId is `com.mendix.widget.web.datagrid.Datagrid`.
+
+## From building the NEN7513InzageLog module (2026-12-23)
+- A step inside a loop body needs a label, such as `(r1 change-variable ...)`; without it the run is refused.
+- `(goto n)` is not a step: end a branch with `(end)` or point the decision at an explicit `(nn merge)`, else "falls through into branch target".
+- Unnumbered steps such as `(error)` are read as the label "error"; a second one fails with "label used twice". Number them.
+- An error end event on the main flow fails with CE0710. Fail-closed logic goes in a before-commit event handler that returns false.
+- `create-export-mapping!` will not take a view and generates a `Root` entity: build from the structure, then `set-mapping!` to the real entity and `remove-element!` the `Root`.
+- `(folders m)` returns path strings, not references; use `(folder 'M "Path")`.
+- `set-page!` takes exactly 2 arguments. `association-source` needs the target entity as its second argument. `open-link-action` takes a literal address.
+- A microflow with applyEntityAccess on cannot fill a member the role may only read; do it in a sub-microflow without entity access ("Write access denied" otherwise).
+- `mendix script run` persists nothing without `(save!)`.
+- Strict mode disables `mx.data` in browser tests: test through the UI or replay captured `/xas/` requests.
+- `app-query` only works in the session that ran `start-app!`, not against an app started with `mendix app run`.
+- The CDN has no MxBuild 11.12 for osx-arm64: build and run an 11.18 copy; the module package itself stays 11.12.
+- Documentation text containing `[NEN7513]` makes the harness treat the entity as dossier data; describe the log module without that literal.
