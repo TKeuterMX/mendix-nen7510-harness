@@ -14,7 +14,7 @@ As much as possible is taken off your hands. Where there is a real choice, you m
 **Status:** work in progress (December 2026).
 - **Tooling:** only the official, platform-supported Mendix CLI (`mendix`, 0.9.0-beta). Apps on Mendix 11.12 and later.
 - **Test status:**
-  - 26 model rules (NEN001–NEN031), with one fixture app per defect class.
+  - 27 model rules (NEN001–NEN032), with one fixture app per defect class.
   - 74 tool tests, a real end-to-end acceptance run (6 example specs) and vulnerability/secret-scan tests.
   - All green: `tests/all.sh`.
 
@@ -194,6 +194,7 @@ Rules look at the app's own modules, plus the `NEN7513InzageLog` module even whe
 | NEN024 | warning | Role design that widens access (`manageAllRoles` on a non-admin role, guest sharing a clinical module role) | 5.15, 5.18 |
 | NEN026 | error | A user role can create, change or delete inzage-log records | 8.15, NEN 7513 |
 | NEN027 | warning | Microflow marked `[BREAK-THE-GLASS]` (emergency access): listed for CODEOWNER review. NEN012/NEN018 accept such a flow only when it logs the access and takes a reason. | 8.3, break-the-glass |
+| NEN032 | warning | Admin account `MxAdmin` with a password and no after-startup flow that sets or disables it (the CLI cannot read the password itself; the acceptance example tests the default "1" at runtime) | 8.5 |
 | NEN031 | error | Password hashing other than BCrypt, or strict page URL check off | 8.5, 8.24 |
 | BSN001 | error | A 9-digit number that passes the elfproef, near a patient word, in a tracked file (test BSNs starting with 999 pass) | 5.34, 8.33 |
 | SECR001 | error | Secret in a tracked file: private key, cloud or Git token, or a high-entropy password/token assignment (values masked; gitleaks merged when installed) | 5.17, 8.9, 8.12 |

@@ -5,7 +5,9 @@
 ;; the treatment relation itself (record why in checks/exceptions.tsv).
 ;; Break-the-glass: a microflow with [BREAK-THE-GLASS] in its documentation is skipped only when it logs the access and
 ;; takes a reason (nen-btg-status in _lib.scm); a marker without both is an error of its own, so the marker never
-;; silences the rule by itself. NEN027 lists every marked flow for review.
+;; silences the rule by itself. NEN027 lists every marked flow for review. The marker also covers the sub-microflows
+;; the accepted flow calls (up to 3 levels), such as a SUB_Noodtoegang_Maak helper, but only along that call path and
+;; only while the helper is not callable by a user role itself: a callable helper is reported here like any other.
 ;; Service entry points (published REST, SOAP and OData microflows) are the same defect reached another way: NEN018.
 ;; CLI: allowedModuleRoles, applyEntityAccess, (descendants flow 'Microflows$DatabaseRetrieveSource /
 ;; 'Microflows$AssociationRetrieveSource); helpers nen-bypass? and nen-bypass-find in _lib.scm.

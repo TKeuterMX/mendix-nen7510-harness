@@ -19,14 +19,21 @@ Auto mode rules and the sandbox are only read from user (or managed) settings, n
     "enabled": true,
     "autoAllowBashIfSandboxed": false,
     "allowUnsandboxedCommands": false,
-    "failIfUnavailable": true
+    "failIfUnavailable": true,
+    "network": {
+      "allowLocalBinding": true,
+      "allowedDomains": ["artifacts.rnd.mendix.com", "api.osv.dev", "localhost", "127.0.0.1"]
+    },
+    "excludedCommands": ["tools/acceptance *", "npx playwright *", "node tests/acceptance/*"]
   }
 }
 ```
 
+Why `allowLocalBinding`: the agent must run the app and walk the changed flow in a browser (skill `verify`). Without it the sandbox blocks localhost, the agent cannot verify, and defects ship (seen in the proof pilot: an export that failed with HTTP 560 went out unverified). It opens every localhost port to sandboxed commands, so keep the Mendix admin port bound to localhost and never run unauthenticated local services with production data. Add other hosts your build needs (for example your package registry or MxBuild download host) to `allowedDomains`; avoid broad hosts such as `github.com`. Why `excludedCommands`: Chromium cannot register its Mach services inside the macOS sandbox (`bootstrap_check_in ... Permission denied`), and `allowMachLookup` does not help (tested). So only the browser-test commands run outside the sandbox: `tools/acceptance`, `npx playwright` and `node tests/acceptance/<file>`. An exclusion only applies when the whole Bash call is that one command, so run them on their own, never chained with `&&`, `;` or redirections (tested: a chained call stays sandboxed and the browser fails).
+
 Check after installing:
 1. Open a new session in the project root and run `/permissions`: the repo's deny rules must be listed.
-2. Ask Claude to run `touch ../hello.txt`: the sandbox must refuse.
+2. Ask Claude to run `touch ../hello.txt`: the sandbox must refuse. Then ask it to start the app (or `python3 -m http.server 8197`) and fetch `http://localhost:8197`: that must work.
 3. Ask Claude to write a file with `patient BSN 111111110`: the bsn-guard hook must block it.
 4. Break a check on purpose (for example remove an access rule) and ask Claude to finish: the Stop hook must send it back.
 

@@ -22,6 +22,8 @@ This app processes health data and falls under NEN 7510. The team's choices (AI 
 - Use Marketplace modules that are Platform- or Partner-supported, or listed in `docs/components.md` with a reason (5.21, 8.28).
 - One intent per branch, small commits, and the trailer `Assisted-by: <tool> <model>` on commits you wrote. Reviewers need small, traceable changes (8.32).
 - Changes to security, access rules, logging or integrations are tier *critical* in `REVIEW.md`: propose a plan and wait for approval before you change the model.
+- Never drop or weaken a feature the spec asks for to make a check pass. Build the compliant variant (the skills show how); if you cannot, keep the feature, record the open finding in `DONE.md` and ask a person for an exception. A check that passes because the feature is gone is a failure.
+- If you could not run the app and walk the flow (verify skill), write that in `DONE.md` as "not verified"; never report a flow as working that you did not see work.
 - People merge to main and deploy. You prepare the pull request.
 
 ## New work

@@ -53,16 +53,39 @@
        (list-view logList (database-source Zorg.InzageLog)
          (dynamic-text logAantal "{1}" Zorg.InzageLog.Aantal)))))
 (allow! 'Zorg.InzageLog_Overview 'Zorg.Beheerder)
-;; Break-the-glass done right: marked [BREAK-THE-GLASS], takes a reason (Toelichting) and logs the inzage. It reads
-;; Patient without entity access (it must find a patient without a treatment relation); NEN012 accepts it, NEN027 warns.
+;; Break-the-glass done right: marked [BREAK-THE-GLASS], takes a reason (Toelichting) and logs the inzage. Its helper
+;; SUB_Noodtoegang_Maak (no user role) reads Patient without entity access (it must find a patient without a treatment
+;; relation): the marker covers it. NEN012 accepts it, NEN027 warns once. ACT_Noodtoegang_Knop (callable, unmarked)
+;; reaches the helper only through the marked flow, so it is covered too.
+(create-microflow! 'Zorg
+  '(microflow SUB_Noodtoegang_Maak
+     (returns (list Zorg.Patient))
+     (1 retrieve Patienten (from Zorg.Patient))
+     (2 end "$Patienten")))
 (create-microflow! 'Zorg
   '(microflow ACT_Noodtoegang_Aanvragen
      (parameter Toelichting String)
-     (1 retrieve Patienten (from Zorg.Patient))
+     (1 call Zorg.SUB_Noodtoegang_Maak (result Patienten))
      (2 call Zorg.SUB_Patient_LogInzage (Patienten "$Patienten"))
      (3 end)))
 (set-documentation! 'Zorg.ACT_Noodtoegang_Aanvragen "Noodtoegang zonder behandelrelatie. [BREAK-THE-GLASS]")
 (allow! 'Zorg.ACT_Noodtoegang_Aanvragen 'Zorg.Zorgverlener)
+(create-microflow! 'Zorg
+  '(microflow ACT_Noodtoegang_Knop
+     (parameter Reden String)
+     (1 call Zorg.ACT_Noodtoegang_Aanvragen (Toelichting "$Reden"))
+     (2 end)))
+(transform! 'Zorg.ACT_Noodtoegang_Knop (lambda (root) (with root 'applyEntityAccess #t)))
+(allow! 'Zorg.ACT_Noodtoegang_Knop 'Zorg.Zorgverlener)
+;; NEN032 silent: the after-startup microflow sets the MxAdmin password from a constant set per environment.
+(create-constant! 'Zorg 'BeheerderWachtwoord 'String "")
+(create-microflow! 'Zorg
+  '(microflow ASu_Beheerder_Wachtwoord
+     (returns Boolean)
+     (1 retrieve Beheerder (from Administration.Account) (where "[Name = 'MxAdmin']") (first))
+     (2 change Beheerder (set System.User.Password "@Zorg.BeheerderWachtwoord") (commit))
+     (3 end "true")))
+(set-setting! 'afterStartupMicroflow 'Zorg.ASu_Beheerder_Wachtwoord)
 ;; Published REST service with basic and session authentication (the default).
 (create-microflow! 'Zorg
   '(microflow PRS_Ping

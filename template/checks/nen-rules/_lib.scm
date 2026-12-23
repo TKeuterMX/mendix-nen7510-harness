@@ -131,6 +131,10 @@
                    (else (loop (cdr srcs))))))))
 
 ;; Name of the first flow, from flow down to depth levels of calls, that bypasses entity access on dossier data, or #f.
+;; Break-the-glass coverage: the search does not enter a called flow that is an accepted [BREAK-THE-GLASS] flow
+;; (nen-btg-status 'accepted): that flow and the sub-microflows it calls are covered by its marker, logging and reason.
+;; Coverage follows the call path only: a helper reached from an unmarked flow without passing the marked flow is still
+;; a bypass, and a helper that a user role may call (allowedModuleRoles) is checked on its own by NEN012.
 (define (nen-bypass-find flow dossier assocs table depth)
   (if (nen-bypass? flow dossier assocs)
       (qualified-name flow)
@@ -138,7 +142,9 @@
           (let loop ((cs (nen-flow-callees flow)))
             (cond ((null? cs) #f)
                   ((and (car cs) (assq (car cs) table))
-                   => (lambda (p) (or (nen-bypass-find (cdr p) dossier assocs table (- depth 1)) (loop (cdr cs)))))
+                   => (lambda (p) (or (and (not (eq? (nen-btg-status (cdr p) table) 'accepted))
+                                           (nen-bypass-find (cdr p) dossier assocs table (- depth 1)))
+                                      (loop (cdr cs)))))
                   (else (loop (cdr cs))))))))
 
 ;; The database/XPath data sources below an element: list view, Data grid 2 and reference selector sources

@@ -9,6 +9,9 @@
 ;; CLI: Pages$DataGrid, Pages$DataGridExportToExcelButton / Pages$DataGridExportToCSVButton, CustomWidgets$CustomWidget
 ;; type -> widgetId, Pages$CallNanoflowClientAction.
 (define nen020-dg2 "com.mendix.widget.web.datagrid.datagrid")
+(define nen020-fix
+  (string-append "; export the data with a server-side microflow that retrieves with entity access and logs an exchange "
+                 "per patient (Log_Uitwisseling), then delivers the file with Download file"))
 (define (nen020-grid-entities grid table)
   (append
    (map (lambda (s) (let ((er (property s 'entityRef #f))) (and er (property er 'entity #f))))
@@ -30,7 +33,7 @@
         (if (and ent (pair? btns))
             (list (nen-finding "NEN020" 'error (qualified-name pg)
                                (string-append "data grid over dossier entity " (nen-str ent)
-                                              " has an Excel/CSV export button: dossier data leaves the app unlogged")
+                                              " has an Excel/CSV export button: dossier data leaves the app unlogged" nen020-fix)
                                "8.12/NEN 7513"))
             '())))
     (descendants pg 'Pages$DataGrid))
@@ -43,7 +46,7 @@
          (list (nen-finding "NEN020" 'error (qualified-name pg)
                             (string-append "Data grid 2 over dossier entity " (nen-str (nen020-dossier-of (car grids) dossier table))
                                            " is exported to Excel through " (nen-str (property (car exports) 'nanoflow))
-                                           ": dossier data leaves the app unlogged")
+                                           ": dossier data leaves the app unlogged" nen020-fix)
                             "8.12/NEN 7513"))
          '()))))
 (define (nen020)

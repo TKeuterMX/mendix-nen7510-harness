@@ -54,3 +54,4 @@ Each note names the failure it avoids.
 - OQL `SELECT ID` comes back as `module$entity.ID`: alias it.
 - `mendix script repl` works as a test driver (each result ends with `step N |`; `MX_<Module>_<Constant>` env vars set constants). Scheduled events do not run locally: start them with `run-microflow!`.
 - While any session has the app open, opening a copy in another folder is refused: the lock follows the app, not the path.
+- `(where "...")` nested inside `(from ...)` in a retrieve step is dropped silently; make it a sibling: `(retrieve X (from E) (where "...") (first))` (2026-12-23).

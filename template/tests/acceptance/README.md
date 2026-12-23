@@ -12,7 +12,7 @@ Geschreven uit `docs/spec.md` (sectie 7) en vastgelegd door een mens. De AI-agen
 | `users.json` | Synthetische testgebruikers: naam, gebruikersrollen, naam van de omgevingsvariabele met het wachtwoord | ja |
 | `seed.scm` | Synthetische testdata (Mendix CLI-script, BSN's met 999) | ja |
 | `app.json` | Wat de specs over de app weten: pagina-URL's, teksten, testpatienten | ja |
-| `example-*.spec.js` | **Voorbeelden** van de harnaspatronen: geen inzage zonder behandelrelatie (lijst, directe URL, opnieuw afgespeeld `/xas/`-verzoek), inzage-event bij openen, noodtoegang zonder reden geweigerd | herschrijf ze naar jullie spec en hernoem ze (zonder `example-`) |
+| `example-*.spec.js` | **Voorbeelden** van de harnaspatronen: geen inzage zonder behandelrelatie (lijst, directe URL, opnieuw afgespeeld `/xas/`-verzoek), inzage-event bij openen, noodtoegang zonder reden geweigerd, beheerder (MxAdmin) logt niet in met standaardwachtwoord "1" | herschrijf ze naar jullie spec en hernoem ze (zonder `example-`) |
 | `lib/mendix.js` | Helpers: inloggen per rol, echt uitloggen, `assertNotVisible`, `/xas/` vastleggen en opnieuw afspelen, inzagelog lezen als privacy officer | nee (harnas) |
 | `package.json` | Vastgepinde Playwright-versie | alleen via PR |
 

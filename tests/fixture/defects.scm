@@ -183,6 +183,28 @@
      (2 end)))
 (set-documentation! 'Zorg.ACT_Noodtoegang_ZonderLog "Noodtoegang zonder behandelrelatie. [BREAK-THE-GLASS]")
 (allow! 'Zorg.ACT_Noodtoegang_ZonderLog 'Zorg.Zorgverlener)
+;; NEN012: an accepted break-the-glass flow (reason + logging) whose helper is itself callable by a user role: the
+;; marker does not cover a callable helper, so NEN012 reports SUB_Noodtoegang_Open on its own.
+(create-microflow! 'Zorg
+  '(microflow SUB_Noodtoegang_LogInzage
+     (parameter Patienten (list Zorg.Patient))
+     (1 end)))
+(create-microflow! 'Zorg
+  '(microflow SUB_Noodtoegang_Open
+     (returns (list Zorg.Patient))
+     (1 retrieve Patienten (from Zorg.Patient))
+     (2 end "$Patienten")))
+(allow! 'Zorg.SUB_Noodtoegang_Open 'Zorg.Zorgverlener)
+(create-microflow! 'Zorg
+  '(microflow ACT_Noodtoegang_MetHelper
+     (parameter Reden String)
+     (1 call Zorg.SUB_Noodtoegang_Open (result Patienten))
+     (2 call Zorg.SUB_Noodtoegang_LogInzage (Patienten "$Patienten"))
+     (3 end)))
+(set-documentation! 'Zorg.ACT_Noodtoegang_MetHelper "Noodtoegang met helper. [BREAK-THE-GLASS]")
+(allow! 'Zorg.ACT_Noodtoegang_MetHelper 'Zorg.Zorgverlener)
+;; NEN032: the admin account keeps the default name MxAdmin and password "1" from the blank app, and no after-startup
+;; microflow handles it (the defects app has no after-startup microflow).
 ;; NEN031: SHA256 password hashing and the strict page URL check off.
 (set-setting! 'hashAlgorithm 'SHA256)
 (transform! (car (documents 'ProjectSecurity)) (lambda (root) (with root 'strictPageUrlCheck #f)))

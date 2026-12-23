@@ -112,4 +112,7 @@
 (set-security-level! 'production)
 (set-demo-users! #f)
 (transform! (car (documents 'ProjectSecurity)) (lambda (root) (with root 'strictMode #t)))
+;; NEN032 / example-beheerder.spec.js: no MxAdmin account with the default password "1" (renamed; the runner sets the
+;; test users' passwords through the admin API, so the built-in administrator is not needed).
+(transform! (car (documents 'ProjectSecurity)) (lambda (root) (with root 'adminUserName "acc_beheer_uit")))
 (save!)

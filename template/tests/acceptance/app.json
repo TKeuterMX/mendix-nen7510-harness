@@ -3,6 +3,7 @@
   "pages": {"patients": "/p/patienten", "patientDetail": "/p/patient/{id}", "inzageLog": "/p/inzagelog"},
   "patients": {"withRelation": "Jan Testpatient", "withoutRelation": "Piet Geenrelatie"},
   "inzageLogUser": "privacy",
+  "beheerder": {"name": "MxAdmin"},
   "noodtoegang": {"menu": "Noodtoegang", "bsnLabel": "BSN", "reasonLabel": "Reden", "button": "Toegang aanvragen",
                   "refusedText": "Geef een reden op", "grantedText": "Noodtoegang geregistreerd"}
 }
