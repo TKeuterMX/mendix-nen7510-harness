@@ -350,6 +350,23 @@ def stop_served(state):
     return 0
 
 
+def tested_version(root):
+    """Which version was tested: git commit, whether the work tree had changes, and the model signature
+    (tools/model-sig). tools/evidence only accepts results whose commit equals the released commit and dirty is false."""
+    out = {"commit": None, "dirty": None, "model_sig": None}
+    try:
+        out["commit"] = nl.git("rev-parse", "HEAD", root=root).strip()
+        out["dirty"] = bool(nl.git("status", "--porcelain", "--untracked-files=no", root=root).strip() or
+                            nl.git("status", "--porcelain", "--", "*.mpr", "mprcontents", root=root).strip())
+    except RuntimeError:
+        pass
+    ms = os.path.join(root, "tools", "model-sig")
+    if os.path.isfile(ms):
+        p = subprocess.run(["bash", ms, root], capture_output=True, text=True)
+        out["model_sig"] = p.stdout.strip() or None
+    return out
+
+
 def node_env(tdir, url, users, passwords, extra=None):
     env = dict(os.environ)
     env.update({"ACCEPTANCE_URL": url, "ACCEPTANCE_DIR": tdir})
@@ -509,6 +526,7 @@ def main(argv=None):
     logfile = os.path.join(work, "acceptance.log")
     doc = {"generated": nl.now_iso(), "app": os.path.basename(root), "tool": "tools/acceptance", "runner": None,
            "url": None, "results": [], "zap": None}
+    doc.update(tested_version(root))
     rt = None
     code = 0
     try:

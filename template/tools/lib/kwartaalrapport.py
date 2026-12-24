@@ -124,9 +124,10 @@ def build(root, q, choices, profiles):
              start, end, nl.today(), profiles["labels"].get(prof, "_niet gekozen_")),
          "## Kerncijfers\n"]
     complete = sum(1 for _, m in rels if m.get("complete"))
+    indep = sum(1 for _, m in rels if (m.get("status") or {}).get("independently_approved") is True)
     req_ok = sum(1 for p in prs if len(p["approvers"]) >= p["required_reviewers"])
     L.append(nl.md_table(["Indicator", "Waarde"], [
-        ["Releases", "%d (met volledig bewijs: %d)" % (len(rels), complete)],
+        ["Releases", "%d (bewijs compleet en release-eisen voldaan: %d; onafhankelijk goedgekeurd: %d)" % (len(rels), complete, indep)],
         ["Commits (zonder merges)", len(nm)],
         ["Aandeel AI-ondersteund (`Assisted-by`)", "%d (%.0f%%)" % (len(ai), 100.0 * len(ai) / len(nm) if nm else 0)],
         ["Wijzigingen tier critical", sum(1 for c in nm if c["tier"] == "critical")],

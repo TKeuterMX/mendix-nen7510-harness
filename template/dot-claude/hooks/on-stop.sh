@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Stop hook, two gates before the agent may stop. Exit 2 sends the reason back to the agent; exit 0 lets it stop.
 #  1. checks/check.sh --fast passes (skipped when the model did not change since the last pass).
-#  2. When the model has changes that are not on the upstream branch: docs/verify/report.md from the independent tester
-#     agent exists for exactly this model (model-sig = tools/model-sig), says passed or blocked, and the tester was
-#     really asked in this session (transcript). A blocked report must be written up in DONE.md as "not verified".
+#     Exception: NEN013 classification and EXC001/EXC002 exceptions may wait for a person (docs/open-besluiten.md).
+#  2. When the model has changes that are not on the upstream branch (or there is no git): docs/verify/report.md from
+#     the independent tester agent exists for exactly this model (model-sig = tools/model-sig), says passed or blocked,
+#     and is byte for byte the report the tester returned in this session (sha256 in the tester's tool result). A blocked report must be written up in DONE.md as "not verified".
 # Each gate gives up after 3 tries in a row and lets the agent report, so it never loops.
 set -u
 input=$(cat 2>/dev/null || true)
@@ -16,19 +17,33 @@ giveup() { # $1 counter name, $2 message, $3 details
   echo "$2 (try $t of 3):" >&2; echo "$3" | tail -40 >&2; exit 2
 }
 
-# Gate 1: checks.
-sig=$( (ls -la --time-style=+%s *.mpr mprcontents 2>/dev/null || ls -laT *.mpr mprcontents 2>/dev/null) | shasum | cut -c1-16)
+# Gate 1: checks. The signature covers every model file (tools/model-sig), so nested mprcontents edits count.
+lib="$(dirname "$0")/stop-lib.py"
+if [ -x tools/model-sig ]; then sig=$(tools/model-sig); else sig=$( (ls -laR *.mpr mprcontents 2>/dev/null) | shasum | cut -c1-16); fi
 if [ "$(cat "$state/passed" 2>/dev/null)" != "$sig" ]; then
-  out=$(bash checks/check.sh --fast 2>&1)
-  [ $? -eq 0 ] || giveup tries "checks/check.sh failed. Fix these before you stop" "$out"
-  echo "$sig" > "$state/passed"; echo 0 > "$state/tries"
+  out=$(bash checks/check.sh --fast 2>&1); rc=$?
+  pending=0
+  if [ $rc -eq 1 ] && [ -f docs/open-besluiten.md ]; then
+    # Only a person may decide whether an entity holds patient data (NEN013) or accept an exception (EXC001/EXC002).
+    # When every remaining error is one of those, each with an exact row (rule and location) in docs/open-besluiten.md,
+    # and DONE.md says "wacht op besluit", the agent may stop and hand over. CI keeps blocking until a person decides.
+    if popen=$(printf '%s\n' "$out" | python3 -I "$lib" pending docs/open-besluiten.md); then
+      grep -qi "wacht op besluit" DONE.md 2>/dev/null \
+        || giveup tries "Every remaining error waits for a human decision; write in DONE.md which ones (\"wacht op besluit\")" "$popen"
+      echo "checks: remaining errors wait for a human decision (docs/open-besluiten.md); CI blocks until a person decides."
+      pending=1
+    fi
+  fi
+  [ $rc -eq 0 ] || [ $pending -eq 1 ] || giveup tries "checks/check.sh failed. Fix these before you stop (only NEN013 classification and exceptions may go to a person via docs/open-besluiten.md)" "$out"
+  [ $pending -eq 1 ] || echo "$sig" > "$state/passed"; echo 0 > "$state/tries"
 fi
 
 # Gate 2: independent tester report for this model.
 ls *.mpr >/dev/null 2>&1 || exit 0
 [ -x tools/model-sig ] || exit 0
-changed=0
+changed=1   # without git there is no way to tell, so a report is required
 if git rev-parse --git-dir >/dev/null 2>&1; then
+  changed=0
   [ -n "$(git status --porcelain -- '*.mpr' mprcontents 2>/dev/null)" ] && changed=1
   if up=$(git rev-parse --abbrev-ref --symbolic-full-name '@{u}' 2>/dev/null); then
     [ -n "$(git log --oneline "$up..HEAD" -- '*.mpr' mprcontents 2>/dev/null)" ] && changed=1
@@ -48,7 +63,8 @@ tp=$(printf '%s' "$input" | python3 -c 'import json,sys
 try: print(json.load(sys.stdin).get("transcript_path",""))
 except Exception: print("")' 2>/dev/null)
 if [ -n "$tp" ] && [ -f "$tp" ]; then
-  grep -Eq '"subagent_type"[[:space:]]*:[[:space:]]*"tester"' "$tp" || giveup vtries "The report was not written by the tester agent in this session" "$how"
+  why=$(python3 -I "$lib" tester "$tp" "$rep") || giveup vtries "docs/verify/report.md is not the report the tester agent returned in this session (its reply must end with tester-report-sha256 of the report)" "$why
+$how"
 fi
 case "$rstat" in
   passed) ;;

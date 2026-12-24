@@ -148,7 +148,8 @@ $( [ "$(get vcs_ci)" = team-server ] && echo "- Geen CI: checks/check.sh draait 
 $( [ "$(get ai_tool)" != claude-code ] && { [ "$(get vcs_ci)" = team-server ] && echo "- $(get ai_tool) zonder CI: geen lokale hooks of deny-regels en geen pijplijn; alleen de pre-push hook (overslaanbaar). Overweeg CI." || echo "- $(get ai_tool): geen lokale hooks of deny-regels; de CI-pijplijn is de enige harde controle."; } )
 $( [ "$(get anonymous)" = yes ] && echo "- Anonieme toegang: leg in docs/decisions/ vast welke data anoniem bereikbaar is en waarom er geen patiëntdata bij zit." )
 $( [ "$(get qsm)" = yes ] && echo "- QSM: voeg de QSM-scan toe aan de releasestap en bewaar het rapport in de bewijsmap." )
-- Inzagelog: \`$(get log_store)\`. Bewaartermijn en wie de log controleert: vastleggen in beleid/logcontrole.md.
+- Inzagelog: \`$(get log_store)\`. Bewaartermijn: een expliciet, juridisch getoetst besluit in beleid/logcontrole.md (geldt ook voor exports, back-ups en doorgestuurde logs); de standaard van de module is geen besluit. Wie de log controleert: ook daar.
+- Risicoanalyse van deze app: docs/risicoanalyse.md, voor de eerste release; het profiel en de release-eisen volgen daaruit.
 EOF
 awk 'NF||!b{print} {b=!NF}' "$PROJECT/keuzes.md" > "$PROJECT/keuzes.md.tmp" && mv "$PROJECT/keuzes.md.tmp" "$PROJECT/keuzes.md"
 echo "  written  keuzes.md"; fi

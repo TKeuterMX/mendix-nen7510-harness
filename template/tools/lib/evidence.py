@@ -5,8 +5,8 @@ to the release; a .gitignore next to it keeps it out of git). Every file in the 
 sha256 of evidence.zip and of manifest.json are stated in summary.md, so a later change to either is detectable.
 
 Only the official Mendix CLI (`mendix`) is used for the model, read-only (`mendix script run`, never save!).
-Exit 0 = pack complete, 1 = pack written but incomplete (approver or rollback plan missing, checks failed or not run),
-2 = usage or tool error.
+Exit 0 = release criteria met (docs/CONTRACTS.md), 1 = pack written but not release-eligible (unmet criteria on
+stderr), 2 = usage or tool error.
 """
 import argparse
 import io
@@ -205,6 +205,18 @@ def load_previous_matrix(root, prev, a, choices):
 JAR = re.compile(r"^(.+?)-(\d[\w.\-]*)\.jar$")
 
 
+def worktree_version(root):
+    """Commit and dirty state of the work tree the inventory was read from. Dirty = tracked changes anywhere, or
+    untracked model files (new MPR v2 documents)."""
+    try:
+        head = nl.git("rev-parse", "HEAD", root=root).strip()
+        dirty = bool(nl.git("status", "--porcelain", "--untracked-files=no", root=root).strip() or
+                     nl.git("status", "--porcelain", "--", "*.mpr", "mprcontents", root=root).strip())
+        return {"commit": head, "dirty": dirty}
+    except RuntimeError:
+        return {"commit": None, "dirty": None}
+
+
 def sbom(root, inv, harness_version):
     comps = []
     for d, kind in (("userlib", "jar"), ("widgets", "mpk")):
@@ -334,7 +346,8 @@ def tests_status(raw):
     s = d.get("summary") if isinstance(d.get("summary"), dict) else d
     out = {"status": d.get("status"), "passed": s.get("passed"), "failed": s.get("failed"), "skipped": s.get("skipped", 0),
            "generated": d.get("generated"), "zap": (d.get("zap") or {}).get("status") if isinstance(d.get("zap"), dict) else None,
-           "reason": d.get("reason")}
+           "reason": d.get("reason"), "commit": d.get("commit"), "dirty": d.get("dirty"), "model_sig": d.get("model_sig"),
+           "tool": d.get("tool"), "n_results": len(d.get("results") or [])}
     if out["status"] not in ("passed", "failed", "niet uitgevoerd"):
         out["status"] = "niet uitgevoerd" if s.get("passed") is None else ("failed" if s.get("failed") else "passed")
     if isinstance(d.get("zap"), dict) and d["zap"].get("status") == "uitgevoerd":
@@ -342,6 +355,98 @@ def tests_status(raw):
     out["failed_tests"] = [{"spec": r.get("spec"), "test": r.get("test"), "error": (r.get("error") or "").splitlines()[0][:200]
                             if r.get("error") else ""} for r in d.get("results", []) if r.get("status") == "failed"][:20]
     return out
+
+
+def load_release_profile(choices):
+    """Release criteria of the organisation profile (tools/data/profiles.json, key release_criteria)."""
+    prof = (choices or {}).get("profile") or "middel"
+    try:
+        with open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "data", "profiles.json"),
+                  encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        data = {}
+    crit = (data.get("release_criteria") or {}).get(prof) or {"acceptance_tests": "required", "zap": "optional"}
+    return prof, crit
+
+
+def release_status(rel, cstat, tstat, rm, exc, changes, crit, missing, inv=None):
+    """The four states of docs/CONTRACTS.md: generated, evidence complete, release criteria met, independently approved.
+
+    Missing, stale, skipped or inconclusive mandatory evidence keeps a pack from release eligibility; the pack itself is
+    still written, so it can be used for investigation."""
+    zap_req = crit.get("zap") == "required"
+    inv = inv or {}
+    if rm.get("status") != "ok":
+        inv_ok, inv_detail = False, rm.get("status") or "niet beschikbaar"
+    elif inv.get("commit") != rel["commit"] or inv.get("dirty") is not False:
+        inv_ok, inv_detail = False, "inventaris niet van de vrijgegeven commit (%s%s)" % (
+            (inv.get("commit") or "zonder commit")[:12], ", werkmap gewijzigd" if inv.get("dirty") else "")
+    else:
+        inv_ok, inv_detail = True, "van commit %s" % rel["commit"][:12]
+    zc = tstat.get("zap_counts") or {}
+    tests_ran = tstat["status"] in ("passed", "failed") and tstat.get("tool") == "tools/acceptance" and bool(tstat.get("n_results"))
+    tests_req = crit.get("acceptance_tests") == "required"
+    bound = bool(tests_ran and tstat.get("commit") and tstat["commit"] == rel["commit"] and tstat.get("dirty") is False)
+    if tstat["status"] in ("passed", "failed") and not tests_ran:
+        bound_detail = "tests.json komt niet van tools/acceptance of bevat geen testresultaten"
+    elif not tests_ran:
+        bound_detail = "geen uitgevoerde acceptatietests"
+    elif not tstat.get("commit"):
+        bound_detail = "tests.json noemt geen commit (oude tools/acceptance?): niet te koppelen aan de release"
+    elif tstat["commit"] != rel["commit"]:
+        bound_detail = "getest op %s, vrijgegeven commit is %s" % (tstat["commit"][:12], rel["commit"][:12])
+    elif tstat.get("dirty") is not False:
+        bound_detail = "getest met niet-gecommitte wijzigingen in de werkmap"
+    else:
+        bound_detail = "getest op de vrijgegeven commit %s" % rel["commit"][:12]
+    crits = [
+        ("Modelchecks uitgevoerd en geslaagd", cstat["status"] == "passed", cstat["status"]),
+        ("Acceptatietests uitgevoerd en geslaagd", (tests_ran and tstat["status"] == "passed") or (not tests_ran and not tests_req),
+         (tstat["status"] if tests_ran else bound_detail) if tests_ran or tests_req else "niet vereist"),
+        ("Geteste versie = vrijgegeven versie", bound or (not tests_ran and not tests_req), bound_detail),
+        ("OWASP ZAP baseline zonder hoog risico" + (" (vereist voor dit profiel)" if zap_req else ""),
+         (not zap_req) or (tstat.get("zap") == "uitgevoerd" and not zc.get("high")),
+         "niet vereist" if not zap_req else (tstat.get("zap") or "niet uitgevoerd") + (", hoog %d" % zc.get("high", 0) if zc else "")),
+        ("Rolmatrix en componenteninventaris van de vrijgegeven versie", inv_ok, inv_detail),
+        ("Uitzonderingen volledig ingevuld en niet verlopen",
+         not any(e["expired"] or e.get("incomplete") for e in (exc or [])),
+         "%d verlopen, %d onvolledig" % (sum(1 for e in (exc or []) if e["expired"]),
+                                         sum(1 for e in (exc or []) if e.get("incomplete")))),
+        ("Doelomgeving en terugdraaiplan vastgelegd", bool(rel["target"] and rel["rollback"]),
+         "ontbreekt: " + ", ".join(m for m in missing if m != "goedkeurder") if [m for m in missing if m != "goedkeurder"] else "ja"),
+    ]
+    complete = (cstat["status"] in ("passed", "failed") and (tests_ran or crit.get("acceptance_tests") != "required")
+                and (not zap_req or tstat.get("zap") == "uitgevoerd") and inv_ok and not missing)
+    met = all(ok for _, ok, _ in crits)
+    st = changes["stats"]
+    norm = lambda x: re.sub(r"[^a-z0-9]", "", (x or "").lower().split("@")[0].lstrip("@"))
+    tokens = lambda x: {t for t in re.split(r"[^a-z0-9]+", (x or "").lower().lstrip("@")) if len(t) >= 3}
+    ids = set()
+    for c in changes.get("commits", []):
+        ids |= {norm(c.get("author")), norm(c.get("email"))}
+    ids.discard("")
+    ap = rel["approver"]
+    ap_tok = tokens(ap)
+    near = [c.get("author") for c in changes.get("commits", []) if ap_tok & (tokens(c.get("author")) | tokens((c.get("email") or "").split("@")[0]))]
+    if not ap:
+        approved, adetail = False, "geen goedkeurder vastgelegd"
+    elif norm(ap) in ids:
+        approved, adetail = False, "goedkeurder %s is ook auteur van wijzigingen in deze release" % ap
+    elif near:
+        approved, adetail = "onbekend", "goedkeurder %s lijkt op auteur %s: controleer handmatig of het een ander persoon is" % (ap, near[0])
+    elif changes["review_source"] == "none":
+        approved, adetail = "onbekend", "goedkeurder vastgelegd; reviews niet te controleren (geen GitHub of trailers)"
+    elif st.get("model_changes") and not st["prs"]:
+        approved, adetail = "onbekend", "modelwijzigingen zonder PR- of reviewgegevens"
+    elif st["prs"] and st["prs_meeting_review_requirement"] < st["prs"]:
+        approved, adetail = False, "%d van %d PR's zonder het vereiste aantal reviewers" % (
+            st["prs"] - st["prs_meeting_review_requirement"], st["prs"])
+    else:
+        approved, adetail = True, "goedkeurder %s is geen auteur; reviews voldoen" % rel["approver"]
+    return {"generated": True, "evidence_complete": complete, "release_criteria_met": met,
+            "independently_approved": approved, "approval_detail": adetail,
+            "criteria": [{"criterion": c, "met": ok, "detail": d} for c, ok, d in crits]}
 
 
 def tag_date(tag, root):
@@ -365,7 +470,10 @@ def main(argv=None):
     ap.add_argument("--checks-sarif", help="reuse a checks/check.sh --sarif result")
     ap.add_argument("--tests", help="acceptance test results to include as tests.json")
     ap.add_argument("--previous-zip", help="evidence.zip of the previous release (for the role-matrix diff)")
-    ap.add_argument("--no-mendix", action="store_true", help="skip the model inventory (role matrix, modules)")
+    ap.add_argument("--no-mendix", action="store_true", help="skip the model inventory (role matrix, modules); the pack "
+                    "is then not release-eligible")
+    ap.add_argument("--inventory", help="reuse a saved model inventory (inventory.json of an earlier run) instead of "
+                    "running the official Mendix CLI")
     ap.add_argument("--force", action="store_true", help="overwrite an existing docs/releases/<version>/")
     a = ap.parse_args(argv)
     root = nl.project_root()
@@ -389,7 +497,13 @@ def main(argv=None):
     try:
         checks, sarif = run_checks(root, a, work)
         cstat = checks_status(checks)
-        inv = mendix_inventory(root, a.no_mendix)
+        if a.inventory:
+            with open(a.inventory, encoding="utf-8") as f:
+                inv = json.load(f)
+        else:
+            inv = mendix_inventory(root, a.no_mendix)
+            if inv.get("status") == "ok":
+                inv.update(worktree_version(root))
         rm = role_matrix(inv)
         prev_rm, prev_src = load_previous_matrix(root, prev, a, choices)
         diff_md, n_diff = role_matrix_diff(rm, prev_rm, prev_src or prev)
@@ -401,7 +515,7 @@ def main(argv=None):
                                                                    "reason": cstat.get("reason") or "geen SARIF"}),
             "role-matrix.json": jdump(rm), "role-matrix-diff.md": diff_md.encode("utf-8"),
             "changes.json": jdump(changes), "sbom.json": jdump(sbom(root, inv, hv)),
-            "release.json": jdump(rel),
+            "release.json": jdump(rel), "inventory.json": jdump(inv),
         }
         for name, src in (("components.md", "docs/components.md"), ("exceptions.tsv", "checks/exceptions.tsv"),
                           ("keuzes.md", "keuzes.md")):
@@ -428,6 +542,9 @@ def main(argv=None):
         missing = [lbl for k, lbl in (("approver", "goedkeurder"), ("rollback", "terugdraaiplan"), ("target", "doelomgeving"))
                    if not rel[k]]
         expired = [e for e in (exc or []) if e["expired"]]
+        profile, crit = load_release_profile(choices)
+        status = release_status(rel, cstat, tstat, rm, exc, changes, crit, missing, inv)
+        status["profile"] = profile
         manifest = {"version": a.version, "generated": rel["generated"], "commit": rel["commit"],
                     "previous_release": prev, "harness_version": hv, "zip": "evidence.zip", "zip_sha256": zsha,
                     "files": [{"name": n, "sha256": nl.sha256_bytes(files[n]), "bytes": len(files[n])} for n in names],
@@ -437,7 +554,8 @@ def main(argv=None):
                     "exceptions": {"active": sum(1 for e in (exc or []) if not e["expired"]), "expired": len(expired)},
                     "tests": {k: v for k, v in tstat.items() if k != "failed_tests"},
                     "agent_sessions": stot,
-                    "complete": not missing and cstat["status"] == "passed" and tstat["status"] in ("passed", "niet aangeleverd")}
+                    "status": status,
+                    "complete": status["evidence_complete"] and status["release_criteria_met"]}
         os.makedirs(rd, exist_ok=True)
         man_bytes = jdump(manifest)
         with open(os.path.join(rd, "manifest.json"), "wb") as f:
@@ -451,13 +569,13 @@ def main(argv=None):
     finally:
         shutil.rmtree(work, ignore_errors=True)
     print("written %s/summary.md, manifest.json, evidence.zip (sha256 %s)" % (os.path.relpath(rd, root), zsha))
-    problems = ["%s ontbreekt" % m for m in missing]
-    if cstat["status"] != "passed":
-        problems.append("checks: %s" % cstat["status"])
-    if tstat["status"] not in ("passed", "niet aangeleverd"):
-        problems.append("acceptatietests: %s" % tstat["status"])
+    print("bewijs compleet: %s; release-eisen: %s; onafhankelijk goedgekeurd: %s" % (
+        "ja" if status["evidence_complete"] else "nee", "voldaan" if status["release_criteria_met"] else "NIET voldaan",
+        {True: "ja", False: "nee"}.get(status["independently_approved"], status["independently_approved"])))
+    problems = ["%s ontbreekt" % m for m in missing] + [
+        "%s: %s" % (c["criterion"], c["detail"]) for c in status["criteria"] if not c["met"]]
     if problems:
-        print("evidence: pack incomplete: " + "; ".join(problems), file=sys.stderr)
+        print("evidence: niet vrijgeefbaar: " + "; ".join(problems), file=sys.stderr)
         return 1
     return 0
 
@@ -475,7 +593,19 @@ def summary(version, rel, prev, cstat, checks, rm, n_diff, ch, exc, inv, man, ma
          "## Vrijgave (NEN 7510 8.32)\n",
          nl.md_table(["Onderdeel", "Waarde"], [["Goedgekeurd door", yn(rel["approver"])], ["Doelomgeving", yn(rel["target"])],
                                              ["Terugdraaiplan", yn(rel["rollback"])],
-                                             ["Bewijspakket volledig", "ja" if man["complete"] else "**nee**"]]),
+                                             ["Bewijspakket volledig", "ja" if man["status"]["evidence_complete"] else "**nee**"],
+                                             ["Release-eisen (profiel %s)" % man["status"]["profile"],
+                                              "voldaan" if man["status"]["release_criteria_met"] else "**niet voldaan**"],
+                                             ["Onafhankelijk goedgekeurd", "%s (%s)" % (
+                                                 {True: "ja", False: "**nee**"}.get(man["status"]["independently_approved"],
+                                                                                   "onbekend"),
+                                                 man["status"]["approval_detail"])]]),
+         "\n## Release-eisen\n",
+         "Een pakket kan gegenereerd zijn zonder vrijgeefbaar te zijn: ontbrekend, verouderd, overgeslagen of onbeslist "
+         "verplicht bewijs telt als niet voldaan. Voorstel-eisen per profiel in `tools/data/profiles.json` "
+         "(`release_criteria`); de organisatie stelt ze vast.\n",
+         nl.md_table(["Eis", "Voldaan", "Toelichting"], [[c["criterion"], "ja" if c["met"] else "**nee**", c["detail"] or ""]
+                                                         for c in man["status"]["criteria"]]),
          "\n## Checks (8.3, 8.5, 8.9, 8.15, 8.28, 5.34)\n"]
     if cstat["status"] == "niet uitgevoerd":
         L.append("**Niet uitgevoerd:** %s. Draai `checks/check.sh` en maak het bewijs opnieuw." % (cstat.get("reason") or ""))

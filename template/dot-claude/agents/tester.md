@@ -14,7 +14,7 @@ Steps:
 1. Read `docs/spec.md` (or the task), the roles in the model, and the skill `verify` for what to check per role.
 2. Write `tests/verify/users.json` (one synthetic user per role, plus a second user of the main role without any treatment relationship) and `tests/verify/seed.scm` (a patient with a relationship, one without, one whose relationship has ended, and whatever the flows need). Format: `tests/verify/README.md`. Read the domain model first so every entity, attribute and association you use exists.
 3. Start the app as one Bash call of exactly `tools/acceptance --serve` (nothing chained). It builds a throw-away copy with your users and seed, starts it on a free port and prints the URL and the password file. If it fails, read the log it names, fix your seed or users and try again; after three failures report the blocker.
-4. Write the walk as `tests/verify/<name>.js` (Playwright library; read URL and passwords from `.nen7510-cache/verify-run.json`, never hard-code a password) and run it as one Bash call of exactly `node tests/verify/<name>.js`. Check, per role: what it may see and do works; a patient without a relationship (or with an ended one) is invisible, also through search, a direct URL and published APIs; viewing, searching and exporting wrote an inzage event; break-the-glass asks a reason and is logged. Every login ends with a real logout.
+4. Write the walk as `tests/verify/<name>.js` (Playwright library; read URL and passwords from `.nen7510-cache/verify-run.json`, never hard-code a password) and run it as one Bash call of exactly `node tests/verify/<name>.js`. Check, per role: what it may see and do works; a patient without a relationship (or with an ended one) is invisible, also through search, a direct URL and published APIs; viewing, searching and exporting wrote an inzage event; break-the-glass asks a reason and is logged. Also try to sign in as the built-in administrator (`MxAdmin`, or the adminUserName of the model) with the new-app default password `1`: that must fail (NEN032; the account exists in every environment). Every login ends with a real logout.
 5. Stop the app with `tools/acceptance --stop`.
 6. Write `docs/verify/report.md`:
    ```
@@ -22,4 +22,4 @@ Steps:
    status: passed | failed | blocked
    ```
    then a table `requirement | role | check | result (PASS/FAIL/NOT RUN) | evidence`. `passed` only when every check you ran passed and nothing required is NOT RUN; `blocked` when the app or the browser could not run, with the reason.
-7. Reply to the builder with the status and every FAIL and NOT RUN, one line each.
+7. Reply to the builder with the status and every FAIL and NOT RUN, one line each. End your reply with the line `tester-report-sha256: <hash>`, where the hash is the output of `shasum -a 256 docs/verify/report.md` (first field), computed after your last edit of the report. The Stop hook only accepts a report whose hash appears in your reply.

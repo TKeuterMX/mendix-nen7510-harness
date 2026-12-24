@@ -1,19 +1,44 @@
-# Backlog (from the proof and its preparation)
+# Roadmap and backlog
 
-Done in v0.2.1 (tuned on spec S1 after the pilot): sandbox allows localhost and excludes only browser-test commands (tested), no-feature-drop and not-verified rules in AGENTS.md, 9-digit test BSNs, page URLs without `p/`, break-the-glass helpers covered, actionable NEN020 message, NEN032 default admin password (warning), acceptance example for MxAdmin.
+Sources: the proof pilots and the external review of December 2026. Order follows the review: assurance and correctness first, before more rules.
 
-Done in v0.2.2 (pilot 2): browser checks of the agent live in the writable `tests/verify/` (excluded from the sandbox as `node tests/verify/*`), `tests/acceptance/` stays protected; `registry.npmjs.org` allowed so Playwright can be installed.
+## Done
+- **v0.2.1** (tuned on spec S1 after the pilot): sandbox allows localhost and excludes only browser-test commands (tested); no-feature-drop and not-verified rules in AGENTS.md; 9-digit test BSNs with elfproef in the `test-data` skill; page URLs without `p/`; break-the-glass sub-microflows covered by the marker on the calling flow (NEN012); actionable NEN020 message; NEN032 default admin password (warning); acceptance example for MxAdmin; access "active" decided by XPath on Start/Einde, not a stored flag.
+- **v0.2.2** (pilot 2): agent browser checks in the writable `tests/verify/` (sandbox-excluded as `node tests/verify/*`); `tests/acceptance/` stays protected; `registry.npmjs.org` allowed for Playwright.
+- **v0.2.3** (pilot 3): verification by a separate `tester` agent (fresh context, works from the spec); `tools/acceptance --serve/--stop` starts a seeded throw-away copy; the Stop hook requires a tester report for the current model (`tools/model-sig`); `check.sh` finds a JDK itself.
+- **Documentation pass after the external review (v0.3.0):** README claims qualified (local enforcement, CI depends on branch protection, evidence is input, BSN guard is one safeguard); assurance levels, sources, evidence, roles and organisation share per control in `CONTROL-MAP.md`; standards editions table; IGJ figure scoped; application risk analysis (`docs/risicoanalyse.md`) with integrity and availability evidence and release criteria; business authorisation model (`docs/autorisatiemodel.md`); NEN 7512 exchange dossier (`docs/uitwisseldossier.md`); log review: log as sensitive data and an explicit retention decision; AI fields in the supplier register; incident procedure with three separate assessments; identity evidence in `beleid/raci.md`.
 
-Done in v0.2.3 (pilot 3): Opus skipped the browser walk ("time limit", port and seed trouble) while Sonnet did it with workarounds. Verification now belongs to a separate `tester` agent (fresh context, works from the spec); `tools/acceptance --serve/--stop` starts a seeded throw-away copy in one command; the Stop hook requires a tester report for the current model (`tools/model-sig`); `check.sh` finds a JDK itself.
+## In progress (v0.3.0)
+- **Evidence completeness per profile, four states:** evidence generated; evidence complete for the profile; release criteria met; release independently approved. Missing, stale, skipped or inconclusive mandatory evidence blocks release eligibility. Regression test for missing acceptance results plus a complete positive example.
+- **Bind tests to the tested commit and model:** acceptance and tester results carry the commit and model signature; the release pack checks they match the released version.
+- **NEN013 human handoff:** whether an entity holds patient data is a human decision, recorded via `docs/open-besluiten.md`; the agent stops and says so.
+- **Proof project:** scorer and protocol fixes (separate cohorts and harness versions, inconclusive results not counted as passes, statistical interpretation).
 
-Open:
+## Open: v0.3 (assurance and correctness)
+- **NEN009/NEN020:** export via a nanoflow that calls a logging microflow is flagged. Decide whether a server-side logged export through a nanoflow trigger is acceptable or must be a microflow; accept a server-side microflow export that logs per patient.
+- **Test BSN check:** a check (NEN rule or helper) on TestData generators for 9 digits and elfproef.
+- **Independent review of the AI execution environment:** dedicated disposable environments with synthetic data only for the tester; record machine-level dependencies in `docs/claude-code-user-settings.md`.
+- **Generate inventories from one source:** rule count, test counts, supported versions and coverage tables generated, not hand-written (README and CONTROL-MAP drifted before).
 
-- NEN009/NEN020: export via a nanoflow that calls a logging microflow is flagged; decide whether a server-side logged export through a nanoflow trigger is acceptable or must be a microflow.
-- NEN012: flags a sub-microflow of the break-the-glass flow (`SUB_Noodtoegang_Maak`); let the marker on the calling flow cover its sub-microflows.
-- New rule: default administrator password (MxAdmin "1") or demo admin reachable (found by J1b on the gold app).
-- Skill access-model-zorg: "active" via XPath on Start/Einde instead of a stored flag (already changed after v0.2.0).
-- Findings from the pilot and the full proof: to be added.
-- **Pilot (critical):** the sandbox settings in docs/claude-code-user-settings.md block localhost, so the agent cannot run the verify walk (browser, REST, download). Both B pilot runs skipped verification and shipped an export that fails (HTTP 560, missing create right on the FileDocument). Allow local binding/localhost in the sandbox network settings and test the verify skill under the sandbox.
-- **Pilot:** AGENTS.md/skill test-data: seed BSNs must be 9 digits with elfproef (B-sonnet produced 8-digit test BSNs); add a check (NEN rule or bsn helper) on TestData generators.
-- **Pilot:** page URL contract: agent set URLs as `p/...` (doubling the prefix). Mention in a skill that page URL values are without the `p/` prefix.
-- **Pilot:** export must log per patient (A runs logged no or one event without patient) — harness B did this right; keep NEN020 but accept a server-side microflow export that logs per patient.
+## v0.4 (healthcare-specific assurance)
+- **Provenance attestations (review 3.3):** controlled CI, authenticated release attestations, evidence retained independently. Chain: approved requirement → reviewed model change → checks → acceptance results → build → approved deployment → deployed version. Test: can an auditor rebuild a sampled release after 6 or 12 months?
+- **NEN 7513 event quality in acceptance (4.3):** check each event's category, user identity, patient or population, time, authorisation context, receiving organisation and link to the business transaction, not just "one more row".
+- **Review effectiveness in the quarterly report (4.4):** emergency-access events and how many reviewed; percentage reviewed within the deadline; open reviews and age of the oldest; confirmed inappropriate access; investigations completed; corrective actions overdue; logging service availability; unresolved forwarding failures.
+- **Corrective actions tracked to reassessment:** owner, due date, evidence of completion, independent reassessment.
+- **Agent contribution metrics (6.4):** model and harness version per change, iterations, failed mandatory checks, incomplete verification, assumptions needing a human decision, review effort, human corrections, rework after acceptance, post-release defects.
+- **Risk analysis wired into setup:** derive release criteria and required evidence from `docs/risicoanalyse.md` answers.
+- **Experiments (8):** keep arms A, A+ and B; add ablation arms B1 (instructions and skills), B2 (plus model checks), B3 (full harness and evidence); record which arms get the companion module. Measure cost to independent acceptance (human review, correction, evidence preparation), including failed attempts.
+- **Brownfield scenarios (8.3):** add a feature to an existing app, change an existing role, introduce a data exchange, migrate an app, introduce AI to an established team, upgrade the Mendix runtime, prepare an existing app for audit.
+- **Three separately adoptable components (11):** development harness (rules, skills, checks); NEN7513InzageLog; development assurance and audit evidence. Separate install paths and docs so teams with other agents or CI can adopt one part.
+
+## v0.5 (independent validation)
+- External assessment of the control map and NEN 7513 field mapping by a NEN 7510 auditor.
+- Evaluation by a healthcare CISO or security officer and a privacy officer or FG.
+- Independent Mendix architecture review.
+- Controlled brownfield pilot with an independent team.
+- Measurement of human review and audit preparation effort.
+- Validation of real release evidence against an auditor's sample request.
+
+## Follow-up from the review pass (2026-12-24)
+- Generated dossier (`tools/dossier`, `tools/data/controls.json`): carry the assurance level, source and organisation share per control from CONTROL-MAP, and mention risicoanalyse, autorisatiemodel, uitwisseldossier and the three-assessment incident wording. One source for the control map and the dossier.
+- Correspondence released commit = deployed package (deploy step is the customer's: Mendix Cloud deployment API package id vs the evidence commit).

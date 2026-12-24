@@ -1,66 +1,105 @@
 # Control map: NEN 7510 controls and the harness
 
-Every part of the harness exists for a control. This table is the source of truth. It says honestly how hard each guarantee is: a part without a control does not belong here, and a control without a part is listed under *Gaps*.
+Every part of the harness exists for a control. This table is the source of truth. It says how hard each guarantee is, where it comes from, what evidence it leaves and what stays with the organisation. A part without a control does not belong here; a control without a part is listed under *Gaps*.
 
-Numbering follows ISO/IEC 27002:2022, the basis of NEN 7510-2:2024+A1:2026.
+- **Numbering** follows ISO/IEC 27002:2022 as used in NEN 7510-2:2024 (cited edition NEN 7510-2:2024+A1:2026; see the editions table in the README, section 16). NEN 7510-1 clauses follow the ISO/IEC 27001:2022 structure.
+- **Not validated.** This mapping was made by the harness authors. It awaits validation by an independent, experienced NEN 7510 auditor against the full standards. Use it as input for your Statement of Applicability, not as a replacement.
+- **Model level, not runtime.** "Verified" below means the harness's own tests show the check or tool behaves as intended on fixture apps. It says nothing about actual patient access or logging in your production app. That needs your own acceptance results and operational evidence.
 
-## Enforcement levels
+## Assurance levels
+The column *Harness reaches* gives the highest level the harness can reach on its own. The two top levels always need the organisation.
+
 | Level | Meaning |
 |---|---|
+| **Documented** | The requirement is written down (skill, template, policy). |
+| **Configured** | A supporting measure is configured (deny rule, hook, CODEOWNERS, pipeline file). |
+| **Implemented** | The expected implementation is present (tool, module, check) and runs. |
+| **Verified** | Tests show the expected behaviour (fixture apps with planted defects, tool tests, module scenario tests). |
+| **Operationally demonstrated** | Evidence shows effective operation over a defined period. Needs your reviews, releases and log reviews over time. |
+| **Independently assessed** | A qualified independent reviewer assessed the evidence. Needs your auditor. |
+
+## Enforcement
+| Mechanism | Meaning |
+|---|---|
 | **instruction** | A rule in `AGENTS.md` or a skill. The agent follows it, but it can skip it. |
-| **hook** | A Claude Code deny rule or hook. It blocks locally, in Claude Code only. It does not apply in Copilot, Cursor or cloud threads. |
-| **check** | A rule in `checks/check.sh` (NEN0xx, BSN001, EXC00x). It fails locally through the Stop hook and in CI. |
-| **CI** | It blocks the merge, for every tool and person: pinned harness checks, branch protection and CODEOWNERS. |
+| **hook** | A Claude Code deny rule or hook. It blocks locally, in Claude Code only. It does not apply in Copilot, Cursor or cloud threads, and creative shell commands can get around it. |
+| **check** | A rule in `checks/check.sh` (27 NEN rules NEN001–NEN032, BSN001, SECR001, VULN00x, EXC00x). It fails locally through the Stop hook (except NEN013 and EXC00x findings recorded for a person in `docs/open-besluiten.md`) and always in CI. |
+| **CI** | It blocks the merge for every tool and person, **only if** the customer's platform requires the job in branch protection, CODEOWNERS has real people and admins cannot bypass it. |
 | **evidence** | Generated for the auditor by `tools/` (dossier, release evidence, audit queries, quarterly report). |
 
+## Sources
+| Code | Meaning |
+|---|---|
+| 7510-1 | NEN 7510-1 clause (ISMS) |
+| 7510-2 | NEN 7510-2 control |
+| 7512 / 7513 | NEN 7512 / NEN 7513 |
+| law | AVG, Cyberbeveiligingswet, AI Act (article given) |
+| Mendix | Mendix platform practice |
+| baseline | The harness's own choice, stricter than or beside the standards |
+
+Roles: PO = product owner, Dev = development team or partner, SO = security officer, PrO = privacy officer (or FG), Mgt = management. Same names as `beleid/raci.md`.
+
 ## Development controls
-| Control | What the auditor asks | Harness part | Enforced by |
+| Control (source) | Harness part (enforced by) | Harness reaches | Evidence | Role | Stays with the organisation |
+|---|---|---|---|---|---|
+| 5.8 Security in project management (7510-2) | `intent.md` → `spec.md` with security, privacy and NEN 7513 sections, skill `intent-spec`; `docs/risicoanalyse.md` per app (instruction, review) | Documented | signed spec per change; risk analysis with release criteria | PO | approving specs; residual-risk decisions |
+| 5.9 Inventory (7510-2) | SBOM and module list in the release evidence; `docs/components.md` (evidence) | Implemented | `evidence.zip` (SBOM); components register | Dev | the application inventory across all systems |
+| 5.14 Information transfer (7510-2, 7512) | Skill `integrations`; `docs/integrations.md`, `docs/uitwisseldossier.md`; NEN007, NEN017 (no auth), NEN022 (http:// or literal password) (check, instruction) | Verified for the auth checks; Documented for trust and the exchange dossier | check results; one exchange dossier per integration | PO, SO | legal basis, agreements with the other party, NEN 7512 trust decisions; NEN 7512 support is guidance pending validation |
+| 5.15 / 8.3 Access control (7510-2, Mendix) | NEN001, NEN002, NEN003, NEN004, NEN012, NEN014, NEN015, NEN018 (check, CI) | Verified (model level) | check results; role matrix and its diff per release; acceptance results | Dev, PO | the business authorisation model (`docs/autorisatiemodel.md`), approved by care professionals |
+| 5.16–5.18 Identity, authentication, access rights (7510-2) | Skill `user-lifecycle`; NEN006 (demo users), NEN024 (over-privileged roles); recertification frequency per profile (check, instruction, evidence) | Verified for NEN006/NEN024; Documented for the lifecycle | check results; recertification records | PO, SO | joiner/mover/leaver, temporary and external staff, service identities, periodic role review |
+| 5.19–5.23 Suppliers, cloud (7510-2, law: AVG art. 28, Cbw supply chain) | `keuzes.md` (AI tool, model access, hosting); `beleid/leveranciersregister.md` with AI fields (evidence) | Documented | filled register with assurance reports and processing agreements | SO | assessing suppliers; contracts; assurance for direct model access or an own gateway |
+| 5.24–5.28 Incidents (7510-2, law: AVG art. 33/34, Cbw) | `beleid/incidentprocedure.md`: three separate assessments per event (evidence) | Documented | incident register with the three assessments | SO, PrO | the incident process; legal check of Cbw applicability, thresholds and route |
+| 5.29 / 5.30 Continuity (7510-2) | Skill `continuity`; RTO/RPO in `keuzes.md`; restore test per profile; rollback plan per release; integrity and availability evidence in `docs/risicoanalyse.md` (instruction, evidence) | Documented | restore test with measured vs agreed RTO/RPO; clinical fallback procedure | PO, Mgt | running the restore tests; clinical fallback; agreeing RTO/RPO with care |
+| 5.34 / 8.12 Privacy, data leakage (7510-2, law: AVG art. 25/32) | BSN guard on prompts, Bash and file tools (hook); BSN001 and SECR001 scans, gitleaks over the history in CI (check, CI); NEN019 (offline sync), NEN020 (exports) (check) | Verified for the scans; Configured for the hook | check results; CI logs | Dev, PrO | patient data without a BSN (names, diagnoses, screenshots, letters): synthetic data, environment separation, AI contract; the DPIA |
+| 6.3 Training (7510-2, law: AI Act art. 4) | `beleid/training.md` (evidence) | Documented | filled training record | Mgt | delivering and recording training |
+| 8.2 / 8.31 Privileged access, separation (7510-2) | Deny rules (secrets, force-push, push to main, merge, edits to checks, CI, tools and evidence); branch protection; no production credentials in the agent environment (hook, CI, instruction) | Configured | settings in the repo; branch protection settings | Dev, SO | branch protection and production secrets in the platform; machine-level settings (`docs/claude-code-user-settings.md`) |
+| 8.4 Access to source code (7510-2) | CODEOWNERS on critical paths; protected `checks/`, `tools/`, CI and `.nen7510-harness` (CI) | Configured | CODEOWNERS; review records | SO | real CODEOWNERS; who has admin rights on the repository |
+| 8.5 Secure authentication (7510-2) | NEN005, NEN014, NEN031, NEN032; `idp` choice (check) | Verified for the model rules; Documented for SSO/MFA | check results; deployed IdP configuration and applied policies | SO | IdP, MFA policies, session settings in the Portal; the `idp` choice is intent, not proof |
+| 8.8 Technical vulnerabilities (7510-2) | VULN001/VULN002: JARs, widgets and modules against OSV; SBOM in every release (check, CI, evidence) | Verified | scan results per release | Dev | patching the platform and runtime; components the scan cannot see |
+| 8.9 Configuration (7510-2) | NEN008 (secret in a constant default), NEN021 (test module reachable in production) (check) | Verified | check results | Dev | runtime settings per environment |
+| 8.15 Logging (7510-2, 7513) | Module `NEN7513InzageLog`; NEN009, NEN010, NEN016, NEN026 (check, CI) | Verified (model level; module scenario tests 48/48) | check results; acceptance results with an inzage event | Dev, PrO | event quality at runtime; retention decision (`beleid/logcontrole.md`); the log store as sensitive data in the DPIA |
+| 8.16 Monitoring, log review (7510-2, 7513) | Review queue in the module; `beleid/logcontrole.md`; review frequency per profile; review counts in the quarterly report (evidence) | Implemented | review exports in `docs/logreview/`; quarterly report | PrO | actually reviewing; follow-up of findings; coverage metrics (on the roadmap) |
+| 8.25 Secure development life cycle (7510-2) | `beleid/ontwikkelbeleid.md`, this harness, `keuzes.md`, the ontwikkeldossier (evidence) | Implemented | ontwikkeldossier; recorded choices | Dev, SO | adopting the policy in the ISMS |
+| 8.26 Application security requirements (7510-2) | `spec.md` security section; acceptance tests protected from agent edits, run by `tools/acceptance` (CI on release tags) (instruction, hook, CI, evidence) | Implemented | `tests.json` in the release evidence | PO, Dev | release criteria per app. At v0.2.3 a pack can be "complete" without acceptance results; fixed in v0.3.0 |
+| 8.27 Secure architecture (7510-2) | Skill `access-model-zorg`; `docs/decisions/` (instruction) | Documented | decision records | Dev | architecture review |
+| 8.28 Secure coding (7510-2, Mendix) | `mendix app check` with security recommendations plus all NEN rules; NEN011 (Java/JavaScript); fresh-agent review against `REVIEW.md`; `docs/components.md` and SBOM (check, CI, evidence) | Verified for the checks; Configured for the review | check results; review records | Dev | human review quality |
+| 8.29 Security testing (7510-2) | Skill `verify` and the separate `tester` agent (fresh context, `tools/acceptance --serve`, report bound to the model signature; Stop hook requires it); `tools/acceptance` with negative tests per role and a ZAP baseline; releasechecklist; pentest frequency per profile (instruction, hook, CI, evidence) | Implemented | `docs/verify/report.md`; `tests.json`; pentest report | Dev, SO | independent acceptance and the pentest. The tester agent is developer verification by a second agent, not independent approval |
+| 8.30 Outsourced development (7510-2) | The harness, `keuzes.md` with the partner as owner, contract clause in `beleid/ontwikkelbeleid.md` (evidence) | Documented | contract; partner's evidence | PO | the contract and auditing the partner |
+| 8.32 Change management (7510-2) | Agent-session records (SessionEnd hook, `tools/audit sessions`); small PRs; `Assisted-by` trailer (CI check); PR template; release evidence with reviewers, approvals and role-matrix diff; `tools/audit steekproef` (CI, evidence) | Implemented | release evidence; audit queries | PO, Dev | approving releases; deploying; binding the tested build to the deployed one (v0.3.0, provenance later) |
+| 8.33 Test information (7510-2) | Skill `test-data`; BSN guard; BSN001; `beleid/testdatabeleid.md` (hook, check, instruction) | Verified for BSN001; Documented for synthetic data | check results; decisions on any production copy | Dev, PrO | keeping production data out of test, also without a BSN |
+| Treatment relationship (healthcare practice; to verify against the NEN 7510-2 healthcare additions) | Skill `access-model-zorg`; NEN015, NEN002 (check) | Verified (model level) | check results; acceptance tests with ended and missing relationships | PO, PrO | which relationships count (`docs/autorisatiemodel.md`) |
+| Break-the-glass (7510-2 8.3, 7513) | Skill `break-the-glass`. NEN012/NEN018 accept a `[BREAK-THE-GLASS]` flow only when it logs the access and takes a reason; the marker covers its non-callable sub-microflows along the call path (up to 3 levels). NEN027 lists every marked flow for CODEOWNER review. Logging and review queue in the module (check, instruction, evidence) | Verified (model level) | NEN027 list per release; review records per emergency access | PrO | reviewing every emergency access within the profile's deadline; the access period |
+| Exceptions (baseline, 8.25) | `checks/exceptions.tsv` (EXC001 expired, EXC002 incomplete), in the release evidence and quarterly report; `checks/dossier-entities.txt` (NEN013) so tags cannot be dropped silently (check, CI, evidence) | Verified | exceptions register; release evidence | SO | approving exceptions; NEN013 classification decisions with human handoff (in progress v0.3.0) |
+
+## ISMS and privacy links (the harness supplies input only)
+| Requirement (source) | Harness input | Harness reaches | Stays with the organisation |
 |---|---|---|---|
-| 5.8 Security in project management | Security requirements per change | `intent.md` → `spec.md` with security, privacy and NEN 7513 sections (skill `intent-spec`) | instruction, review |
-| 5.9 Inventory | Which apps, modules, components | SBOM and module list in the release evidence; `docs/components.md` | evidence |
-| 5.14 Information transfer, NEN 7512 | Secure exchange, trust level per connection | Skill `integrations`, `docs/integrations.md`; NEN007, NEN017 (no auth), NEN022 (http:// or literal password) | check, instruction |
-| 5.15 / 8.3 Access control | Access enforced in the model, on the treatment relationship | NEN001 (no rules), NEN002 (read without XPath), NEN015 (dossier XPath without `[%CurrentUser%]`), NEN003 (strict mode), NEN004 (security level), NEN012 (callable microflow or association retrieve without entity access), NEN018 (service entry points without entity access), NEN014 (anonymous reads dossier) | check, CI |
-| 5.16–5.18 Identity, authentication, access rights | Accounts follow the person; periodic recertification | Skill `user-lifecycle`; NEN006 (demo users), NEN024 (over-privileged roles); recertification frequency per profile | check, instruction, evidence |
-| 5.19–5.23 Suppliers, cloud | Assessed suppliers with assurance reports | `keuzes.md` (AI tool, model access, hosting), `beleid/leveranciersregister.md` | evidence |
-| 5.24–5.28 Incidents | Signals, registration, reporting deadlines | `beleid/incidentprocedure.md` (Cbw 24h/72h/1 month, GDPR 72h) | evidence |
-| 5.29 / 5.30 Continuity | Care goes on when the app is down | Skill `continuity`, RTO/RPO in `keuzes.md`, restore test per profile, rollback plan per release | instruction, evidence |
-| 5.34 / 8.12 Privacy, data leakage | No patient data or secrets where they do not belong | BSN guard on prompts, Bash and file tools (hook); BSN001 and SECR001 scans of the repo, gitleaks over the history in CI (check, CI); NEN019 (offline sync of dossier data), NEN020 (exports of dossier grids) | hook, check |
-| 6.3 Training | Developers trained in secure Mendix + AI | `beleid/training.md` | evidence |
-| 8.2 / 8.31 Privileged access, separation | Least privilege, also for agents; no production access | Deny rules (secrets, force-push, push to main, merge, edits to checks, CI, tools and evidence); branch protection; no production credentials in the agent environment | hook, CI, instruction |
-| 8.4 Access to source code | Who may change the model and the rules | CODEOWNERS on critical paths, protected `checks/`, `tools/`, CI and `.nen7510-harness` | CI |
-| 8.5 Secure authentication | SSO/MFA, no anonymous access to patient data | NEN005 (anonymous on), NEN014, NEN031 (weak password hashing, strict page URL check off); IdP choice | check |
-| 8.8 Technical vulnerabilities | Platform and components up to date | VULN001/VULN002: JARs, widgets and modules against OSV (full checks and CI); SBOM in every release | check, CI, evidence |
-| 8.9 Configuration | Safe settings per environment | NEN008 (secret in a constant's default value), NEN021 (test or seed module reachable in production) | check |
-| 8.15 Logging (+ NEN 7513) | Who viewed, searched or exchanged which patient's data | Module `NEN7513InzageLog`; NEN009 (page reads dossier data without a microflow), NEN010 (data source without logging, nanoflow, or fail-open logging), NEN016 (OData exposes dossier data without a read microflow), NEN026 (writable log) | check, CI |
-| 8.16 Monitoring, log review | The log is actually reviewed | Review queue in the module, `beleid/logcontrole.md`, review frequency per profile, review coverage in the quarterly report | evidence |
-| 8.25 Secure development life cycle | A written SDLC that covers AI | `beleid/ontwikkelbeleid.md`, this harness, `keuzes.md`, the ontwikkeldossier | evidence |
-| 8.26 Application security requirements | Requirements per app, tested | `spec.md` security section; acceptance tests protected from agent edits and run by `tools/acceptance` (CI workflow on release tags) | instruction, hook, CI, evidence |
-| 8.27 Secure architecture | Principles | Skill `access-model-zorg`, `docs/decisions/` | instruction |
-| 8.28 Secure coding | Review, scans, component policy | `mendix app check` with security recommendations plus all NEN rules; NEN011 (Java/JavaScript); fresh-agent review against `REVIEW.md`; components in `docs/components.md` and the SBOM | check, CI, evidence |
-| 8.29 Security testing | Tested before release | Skill `verify`; `tools/acceptance` with negative security tests per role and a ZAP baseline; releasechecklist; pentest frequency per profile | instruction, CI, evidence |
-| 8.30 Outsourced development | Partner works to the same standard | The harness itself, `keuzes.md` with the partner as owner, contract clause in `beleid/ontwikkelbeleid.md` | evidence |
-| 8.32 Change management | Every release traceable to an approved change, also for AI changes | Agent-session records (SessionEnd hook, `tools/audit sessions`); small PRs, `Assisted-by` trailer (CI check on AI-looking commits), PR template, release evidence with reviewers, approvals and role-matrix diff, `tools/audit steekproef` | CI, evidence |
-| 8.33 Test information | No production data in test | Skill `test-data`, BSN guard, BSN001 | hook, check, instruction |
-| Treatment relationship | Access only with a relationship | Skill `access-model-zorg`; NEN015, NEN002 | check |
-| Break-the-glass | Emergency access with reason, time limit, log and review | Skill `break-the-glass`; logging and review queue in the module. No lint rule checks the flow itself. | instruction, evidence |
-| Exceptions | Deviations are recorded, approved and expire | `checks/exceptions.tsv` (EXC001 expired, EXC002 incomplete), listed in the release evidence and the quarterly report; `checks/dossier-entities.txt` (NEN013) so tags cannot be dropped silently | check, CI, evidence |
+| Risk assessment and treatment (7510-1 6.1.2, 6.1.3) | `docs/risicoanalyse.md` per app: questions, controls, evidence, release criteria, residual-risk owner | Documented | the ISMS-wide risk analysis and treatment plan; Statement of Applicability |
+| Internal audit (7510-1 9.2) | `tools/audit` queries and repeatable samples | Implemented | planning and doing the audit |
+| Management review (7510-1 9.3) | `tools/kwartaalrapport` | Implemented | holding the review and deciding |
+| Nonconformity and corrective action (7510-1 10.2) | improvement actions in the quarterly report | Documented | owner, due date, evidence of completion, reassessment |
+| DPIA (law: AVG art. 35) | spec section 5; `beleid/logcontrole.md` (the log store is sensitive) | Documented | doing the DPIA |
+| Breach notification (law: AVG art. 33/34) | `beleid/incidentprocedure.md` | Documented | the assessment, notification and register |
 
 ## Demonstrating compliance (opzet, bestaan, werking, verbetering)
-| Auditor question | Answer |
-|---|---|
-| How do you meet control X? (design) | `tools/dossier` → `docs/nen7510-ontwikkeldossier.md`: 5W+H per control, owners, frequencies, SoA lines incl. "n.v.t., omdat …" |
-| Show that it was in place in this release (existence) | `tools/evidence <version>` → `docs/releases/<version>/` plus `evidence.zip` with hashes |
-| Show that it worked over the period (operating effectiveness) | `tools/audit changes / ai / exceptions / releases`, and `tools/audit steekproef --period … --n 5` (repeatable sample with seed); `tools/audit verify` detects tampering |
-| Show that you improve (PDCA) | `tools/kwartaalrapport` → trends, review coverage, log reviews versus profile, improvement actions, management review input (NEN 7510-1 9.2/9.3) |
+| Auditor question | Answer | Who closes the gap |
+|---|---|---|
+| How do you meet control X? (design, *opzet*) | `tools/dossier` → `docs/nen7510-ontwikkeldossier.md`: 5W+H per control, owners, frequencies, SoA lines incl. "n.v.t., omdat …" | harness |
+| Show that it was in place in this release (existence, *bestaan*) | `tools/evidence <version>` → `docs/releases/<version>/` plus `evidence.zip` with hashes | harness, with acceptance results supplied |
+| Show that it worked over the period (operating effectiveness, *werking*) | `tools/audit changes / ai / exceptions / releases`, `tools/audit steekproef --period … --n 5` (repeatable sample with seed); `tools/audit verify` detects changed files | organisation: evidence over a period |
+| Show that you improve (PDCA, *verbetering*) | `tools/kwartaalrapport` → trends, review coverage, log reviews versus profile, improvement actions, management review input (NEN 7510-1 9.3) | organisation: corrective actions tracked to reassessment |
 
-## Gaps (known, on the roadmap)
+## Gaps (known, on the roadmap: [BACKLOG-v0.3.md](BACKLOG-v0.3.md))
+- Evidence completeness: acceptance results can be missing while a pack says complete; tests are not yet bound to the tested commit (in progress v0.3.0).
+- Provenance: hashes show integrity, not who generated a pack, from which inputs, or that the tested build was deployed.
+- NEN 7513 event quality at runtime is not checked field by field; review effectiveness (population, coverage, age, findings) is not yet in the quarterly report.
 - Vulnerability scan coverage: Marketplace modules and widgets without npm metadata are listed but not scanned (8.8).
 - ZAP runs unauthenticated; an authenticated DAST scan per role is not built.
 - Agent-session records exist for Claude Code only.
 - Not lintable: session timeout and security headers (Mendix Portal and runtime settings: deployment checklist), and whom a workflow task targets (review).
 
 ## Out of scope (the organisation's own ISMS)
-The ISMS itself (NEN 7510-1), the risk analysis and the full Statement of Applicability, physical security, HR, endpoint management, and the pentest itself.
+The ISMS itself (NEN 7510-1), the ISMS-wide risk analysis and the full Statement of Applicability, physical security, HR, endpoint management, the identity lifecycle in the IdP, and the pentest itself.
 
 ## Design sources
 - Anthropic, *The path to an AI-native SDLC: where and how to start*: risk tiers, intent → spec, humans approve merges and releases, policies as skills before hooks, evals re-run when rules or models change.
@@ -68,4 +107,5 @@ The ISMS itself (NEN 7510-1), the risk analysis and the full Statement of Applic
 - Wirken (2012), *Information security in Dutch hospitals*, Utrecht University: emergency access logged but rarely reviewed (28.6%), logs only read on suspicion, exceptions to be recorded, leavers and non-payroll accounts, compliance that stops after the audit.
 - Van de Walle, Spanjers and De Wit (2006), *Stakeholder perceptions and standards for information security risks*, ISCRAM: no group sees all risks, availability as the dominant risk, untested updates, unclear ownership.
 - Van Welie (2024), *Legislation within cybersecurity: preparing for NIS2*, Tilburg University / BDO: setup, existence and operating effectiveness; controls in 5W+H; supplier assurance reports; Cbw reporting deadlines; effort proportional to size.
+- External review of the harness (December 2026): assurance levels, source separation, application risk, NEN 7512 dossier, AI supplier fields, incident assessments.
 - The NEN 7510 mapping of the one-pager *NEN 7510 en Mendix: wie dekt wat?* (Siemens · Mendix, December 2026).

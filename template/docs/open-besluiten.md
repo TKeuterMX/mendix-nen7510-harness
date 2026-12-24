@@ -1,0 +1,14 @@
+# Open besluiten
+
+Bevindingen die alleen een mens mag beslissen. De agent vult een rij in en stopt; een mens beslist, legt het vast op de juiste plek en verwijdert de rij. CI blokkeert de merge zolang het besluit niet is vastgelegd.
+
+Alleen deze besluiten horen hier:
+- Classificatie patiëntgegevens (NEN013): bevat een entiteit patiëntgegevens? Een mens legt het vast in `checks/dossier-entities.txt` (en de `[NEN7513]`-tag in het model).
+- Uitzondering op een regel (EXC001 verlopen, EXC002 onvolledig, of een nieuw verzoek voor een vals positief of geaccepteerd risico): een mens legt het vast in `checks/exceptions.tsv` met reden, eigenaar, goedkeurder en vervaldatum.
+
+Andere fouten (geheimen, echte BSN's, kwetsbare componenten, ontbrekende toegangsregels, modelfouten) lost de agent zelf op; die kunnen hier niet geparkeerd worden.
+
+Eén rij per bevinding in de tabel hieronder. Neem regelcode en locatie letterlijk over uit `checks/check.sh` (bijvoorbeeld `NEN013` en de entiteitsnaam); de Stop-hook vergelijkt beide cellen exact. Schrijf daarna in `DONE.md` welke besluiten open staan ("wacht op besluit").
+
+| Regel | Locatie | Voorstel van de agent | Reden | Aangevraagd (datum, sessie) | Besluit (naam, datum) |
+|---|---|---|---|---|---|

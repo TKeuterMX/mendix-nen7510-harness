@@ -2,7 +2,14 @@
 # synthetic users, optionally run the OWASP ZAP baseline, and keep tests.json for the release evidence
 # (tools/evidence --tests tests.json, or download the artifact into docs/releases/_current/).
 #
-# Optional workflow: runs by hand (Actions > nen7510-acceptance > Run workflow) and on release tags. It needs no
+# On release tags this run produces the acceptance evidence: tools/evidence only counts tests.json when its commit
+# equals the released commit (tools/acceptance records it). tools/evidence does not verify the attestation itself; the
+# attestation step signs tests.json with GitHub's build
+# provenance (Sigstore), so an auditor can check later which workflow, at which commit, produced it:
+#   gh attestation verify tests.json --repo <owner>/<repo>
+# Attestations need a public repository or GitHub Enterprise Cloud for private ones; without that, remove the step and
+# keep tests.json with its commit in the evidence pack (integrity by hash only, no signed provenance).
+# Runs by hand (Actions > nen7510-acceptance > Run workflow) and on release tags. It needs no
 # secrets: test-user passwords are generated per run unless you set the repository secrets ACC_PW_* that
 # tests/acceptance/users.json names. Actions are pinned to commit SHAs, the Mendix CLI installer to a known hash,
 # Playwright to the version in tests/acceptance/package.json, ZAP to a version tag inside tools/acceptance.
@@ -31,6 +38,10 @@ env:
 jobs:
   acceptance:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write      # build provenance attestation (Sigstore OIDC); the step runs on release tags only
+      attestations: write
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -72,3 +83,8 @@ jobs:
           name: nen7510-acceptance
           path: tests.json
           if-no-files-found: warn
+      - name: Attest tests.json (build provenance; release tags)
+        if: github.event_name == 'push' && hashFiles('tests.json') != ''
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: tests.json

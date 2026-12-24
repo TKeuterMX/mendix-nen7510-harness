@@ -8,5 +8,34 @@ Loggen alleen is niet genoeg: de organisatie controleert de log actief op onrech
 | Steekproef op opvallende patronen (veel dossiers, VIP's, eigen familie) | <privacy officer> | <maandelijks> |
 | Verzoeken van patiënten "wie zag mijn dossier" | <functionaris> | op verzoek, binnen <termijn> |
 
-- Opslag: `log_store` uit `keuzes.md`. Bewaartermijn: <termijn, bijv. gelijk aan het dossier>.
-- Bevindingen gaan naar het incidentproces.
+- Opslag: `log_store` uit `keuzes.md`.
+- Bevindingen gaan naar het incidentproces (`beleid/incidentprocedure.md`).
+
+## De log is zelf gevoelig
+Een inzage-event laat zien welke patiënt zorg kreeg, bij welke afdeling, wanneer, en wat er gezocht is. Alleen al de naam van de specialist kan een diagnose verraden (bijvoorbeeld een oncoloog of een psychiater). Noodtoegang bevat vrije tekst met de reden. De log kan dus gezondheidsgegevens bevatten (bijzondere persoonsgegevens, art. 9 AVG): behandel hem zo.
+
+| Onderwerp | Wat u vastlegt |
+|---|---|
+| DPIA | De logopslag, de exports en het doorsturen naar een SIEM staan in de DPIA. |
+| Minimalisatie | Welke velden u logt. Zoektermen en vrije tekst bij noodtoegang alleen als het doel dat vraagt. Geen medische inhoud in de log. |
+| Toegang tot de log | Wie de log mag lezen (reviewers, beheerders, SIEM-beheer). Elke raadpleging wordt zelf gelogd. Niemand beoordeelt zijn eigen inzage. |
+| Doorsturen | Naar welk systeem, met welke verwerker, en of daar dezelfde toegang en bewaartermijn gelden. |
+| Back-ups | Back-ups van de log volgen dezelfde bewaartermijn en toegang. |
+| Verzoeken van betrokkenen | Hoe u inzageverzoeken afhandelt, en wat u niet toont (bijvoorbeeld de naam van een medewerker, als daar een reden voor is). |
+| Schermweergave | Gemaskeerde identificatie op het scherm is maar één stap. Het geldt niet voor exports, back-ups en doorgestuurde logs. |
+
+## Bewaartermijn: een expliciet besluit
+De bewaartermijn van de inzagelog is een eigen besluit. Stel die niet automatisch gelijk aan de bewaartermijn van het medisch dossier. Laat het besluit juridisch toetsen en leg vast:
+
+| Onderdeel | Invulling |
+|---|---|
+| Doel van de log | <bijv. controle op onrechtmatige inzage, inzageverzoeken van patiënten> |
+| Toepasselijke regels | <NEN 7513, AVG, eventuele sectorregels> |
+| Wettelijke termijnen | <termijn en bron> |
+| Uitzonderingen | <bijv. lopend onderzoek of incident: langer bewaren tot afsluiting> |
+| Gekozen termijn | <termijn> |
+| Getoetst door | <jurist / FG, datum> |
+
+Pas dezelfde termijn toe op de opslag in de app, exports (`docs/logreview/`, CSV), back-ups en doorgestuurde logs (SIEM).
+
+De module `NEN7513InzageLog` staat standaard op 1825 dagen, met de opschoning uit. Dat is een standaardwaarde, geen besluit. Zet de constanten op de gekozen termijn en zet de opschoning pas aan na het besluit hierboven.

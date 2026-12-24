@@ -128,20 +128,32 @@ has "dossier: SoA n.v.t. for physical (mendix-cloud)" "$D" "7.1-7.14 .*Deels n.v
 has "dossier: log_store note (Advanced Audit Trail)" "$D" "Advanced Audit Trail"
 has "dossier: QSM note" "$D" "QSM \(add-on"
 
-# evidence v1.1.0 (since v1.0.0): complete
+# evidence v1.1.0 (since v1.0.0): complete, release criteria met, independently approved
 export NEN7510_TODAY=2026-12-08
+cat >"$T/tests-v110.json" <<EOF2
+{"generated":"2026-12-08T11:00:00+00:00","app":"app","tool":"tools/acceptance","status":"passed","commit":"$(g rev-parse 'v1.1.0^{commit}')","dirty":false,
+ "results":[{"spec":"example-behandelrelatie.spec.js","test":"t","status":"passed","duration_ms":1,"error":null}],
+ "summary":{"passed":12,"failed":0,"skipped":0,"total":12,"zap":"uitgevoerd"},"zap":{"status":"uitgevoerd","high":0,"medium":0,"low":1,"info":0}}
+EOF2
+cat >"$T/inventory.json" <<EOF2
+{"status":"ok","source":"test","commit":"$(g rev-parse 'v1.1.0^{commit}')","dirty":false,"mendix_version":"11.18.0","security_level":"production","anonymous_role":null,
+ "user_roles":{"Zorgverlener":["Zorg.Zorgverlener"]},"access":[{"entity":"Zorg.Patient","role":"Zorg.Zorgverlener","rights":["read"],"xpath":"[x]"}],
+ "modules":[{"name":"Zorg","marketplace":false,"version":null}],"widgets":[]}
+EOF2
 expect "evidence v1.1.0 complete (exit 0)" 0 "written docs/releases/v1.1.0/summary.md" -- \
   "$P/tools/evidence" v1.1.0 --since v1.0.0 --approver @po --target "Mendix Cloud productie" \
-  --rollback "Vorige deployment terugzetten via Mendix Portal" --checks-json "$T/checks-ok.json" --tests "$T/tests.json" --no-mendix
+  --rollback "Vorige deployment terugzetten via Mendix Portal" --checks-json "$T/checks-ok.json" --tests "$T/tests-v110.json" --inventory "$T/inventory.json"
 R="$P/docs/releases/v1.1.0"
 has "evidence: summary states zip hash" "$R/summary.md" "sha256 van evidence.zip: \`[0-9a-f]{64}\`"
 has "evidence: summary counts AI commits" "$R/summary.md" "Commits: 3 \(waarvan 1 met AI"
 has "evidence: summary review from trailers" "$R/summary.md" "Reviewed-by/Approved-by-trailers"
 has "evidence: PR #1 critical meets 2 reviewers" "$R/summary.md" "\| #1 \| .* \| critical \| carol, dave \| 2 \| ja \|"
-has "evidence: role matrix not available recorded" "$R/summary.md" "Niet beschikbaar:.*--no-mendix"
+has "evidence: release criteria met (profile ziekenhuis)" "$R/summary.md" "Release-eisen \(profiel ziekenhuis\) \| voldaan"
+has "evidence: independently approved" "$R/summary.md" "Onafhankelijk goedgekeurd \| ja"
+has "evidence: tested version bound to release commit" "$R/summary.md" "Geteste versie = vrijgegeven versie \| ja \| getest op de vrijgegeven commit"
 has "evidence: manifest lists tests.json" "$R/manifest.json" '"name": "tests.json"'
 has "evidence: .gitignore keeps zip out of git" "$R/.gitignore" "^evidence.zip$"
-has "evidence: summary shows acceptance tests (legacy count)" "$R/summary.md" "Status: \*\*geslaagd\*\*. Geslaagd: 12, gefaald: 0"
+has "evidence: summary shows acceptance tests" "$R/summary.md" "Status: \*\*geslaagd\*\*. Geslaagd: 12, gefaald: 0"
 has "evidence: summary agent-session table" "$R/summary.md" "^\| 1 \| claude-opus-5-5 \| 7 \| 2 \| 1 \| 2 \|$"
 if python3 -I -B -c 'import sys,zipfile; n=zipfile.ZipFile(sys.argv[1]).namelist(); sys.exit(0 if "agent-sessions/2026-12-05_aaaa1111.json" in n and "agent-sessions/2026-12-09_bbbb2222.json" not in n else 1)' "$R/evidence.zip"
 then row "evidence: zip holds only the sessions of this release" PASS; else row "evidence: zip holds only the sessions of this release" FAIL; fi
@@ -154,14 +166,14 @@ export NEN7510_TODAY=2026-12-11
 GIT_COMMITTER_DATE="2026-12-11T12:00:00" g tag v1.2.0
 mkdir -p "$P/docs/releases/_current"
 cat >"$P/docs/releases/_current/tests.json" <<'EOF2'
-{"generated":"2026-12-11T10:00:00+00:00","app":"app","status":"failed","results":[
+{"generated":"2026-12-11T10:00:00+00:00","app":"app","tool":"tools/acceptance","status":"failed","results":[
  {"spec":"example-behandelrelatie.spec.js","test":"zonder behandelrelatie: niet via de directe URL","status":"failed","duration_ms":1700,"error":"\"Jan Testpatient\" is visible"},
  {"spec":"example-noodtoegang.spec.js","test":"noodtoegang zonder reden wordt geweigerd","status":"passed","duration_ms":2000,"error":null},
  {"spec":"zap-baseline","test":"CSP Header Not Set (10038)","status":"passed","duration_ms":0,"risk":"medium","error":"medium: 1"}],
  "summary":{"passed":2,"failed":1,"skipped":0,"total":3,"zap":"uitgevoerd"},
  "zap":{"status":"uitgevoerd","high":0,"medium":1,"low":0,"info":0}}
 EOF2
-expect "evidence v1.2.0 incomplete (exit 1)" 1 "pack incomplete: goedkeurder ontbreekt.*checks: failed.*acceptatietests: failed" -- \
+expect "evidence v1.2.0 not release-eligible (exit 1)" 1 "niet vrijgeefbaar: goedkeurder ontbreekt.*Modelchecks uitgevoerd en geslaagd: failed.*Acceptatietests uitgevoerd en geslaagd: failed.*noemt geen commit" -- \
   "$P/tools/evidence" v1.2.0 --target acceptatie --rollback "redeploy v1.1.0" --checks-json "$T/checks-bad.json" --no-mendix </dev/null
 has "evidence: missing approver flagged in summary" "$P/docs/releases/v1.2.0/summary.md" "Goedgekeurd door \| \*\*ONTBREEKT\*\*"
 has "evidence: default --since = previous tag" "$P/docs/releases/v1.2.0/summary.md" "Vorige release: \`v1.1.0\`"
@@ -171,14 +183,45 @@ has "evidence: summary lists the failed acceptance test" "$P/docs/releases/v1.2.
 has "evidence: summary shows ZAP counts" "$P/docs/releases/v1.2.0/summary.md" "OWASP ZAP baseline: uitgevoerd \(hoog 0, middel 1, laag 0, info 0\)"
 has "evidence: v1.2.0 session table (second session only)" "$P/docs/releases/v1.2.0/summary.md" "^\| 1 \| claude-sonnet-5 \| 2 \| 1 \| 0 \| 0 \|$"
 has "evidence: manifest records test status" "$P/docs/releases/v1.2.0/manifest.json" '"status": "failed"'
+has "evidence: v1.2.0 without inventory not complete" "$P/docs/releases/v1.2.0/summary.md" "Rolmatrix en componenteninventaris van de vrijgegeven versie \| \*\*nee\*\*"
+# release_status unit cases: missing tests, tests on another commit, approver who is also an author
+if python3 -I -B - "$repo/template/tools/lib" <<'PY'
+import sys; sys.path.insert(0, sys.argv[1]); import evidence as e
+rel = {"commit": "a"*40, "approver": "bob", "target": "prod", "rollback": "r"}
+ok_t = {"status": "passed", "commit": "a"*40, "dirty": False, "tool": "tools/acceptance", "n_results": 3}
+ch = {"review_source": "trailers", "commits": [{"author": "Bob Builder", "email": "bob@x.nl"}],
+      "stats": {"authors": ["Bob Builder"], "prs": 0, "prs_meeting_review_requirement": 0, "model_changes": 1}}
+c = {"status": "passed"}; rm = {"status": "ok"}; inv = {"commit": "a"*40, "dirty": False}
+crit = {"acceptance_tests": "required", "zap": "optional"}
+rs = lambda t, r=rel, i=inv, cr=crit: e.release_status(r, c, t, rm, [], ch, cr, [], i)
+s1 = rs({"status": "niet aangeleverd"})
+s2 = rs(dict(ok_t, commit="b"*40))
+s3 = rs(ok_t, dict(rel, approver="bob@x.nl"))
+s4 = rs(dict(ok_t, dirty=True))
+s5 = rs({"status": "passed", "commit": "a"*40, "dirty": False})              # hand-made tests.json
+s6 = rs(ok_t, i={"commit": "c"*40, "dirty": False})                           # inventory of another commit
+s7 = rs(ok_t, dict(rel, approver="B. Builder"))                               # looks like the author
+s8 = rs(ok_t, dict(rel, approver="carol"))                                    # model change, no review data
+s9 = rs({"status": "niet aangeleverd"}, cr={"acceptance_tests": "optional", "zap": "optional"})
+assert not s1["evidence_complete"] and not s1["release_criteria_met"], s1
+assert s2["evidence_complete"] and not s2["release_criteria_met"], s2
+assert s3["release_criteria_met"] and s3["independently_approved"] is False, s3
+assert not s4["release_criteria_met"], s4
+assert not s5["release_criteria_met"], s5
+assert not s6["release_criteria_met"], s6
+assert s7["independently_approved"] == "onbekend", s7
+assert s8["independently_approved"] == "onbekend", s8
+assert s9["release_criteria_met"], s9
+PY
+then row "evidence: release_status (9 cases: tests, inventory, approver)" PASS; else row "evidence: release_status (9 cases: tests, inventory, approver)" FAIL; fi
 
 # evidence when checks/check.sh is absent or fails (no app): recorded, exit 1
 export NEN7510_TODAY=2026-12-12
-expect "evidence without checks records 'niet uitgevoerd'" 1 "checks: niet uitgevoerd" -- \
+expect "evidence without checks records 'niet uitgevoerd'" 1 "Modelchecks uitgevoerd en geslaagd: niet uitgevoerd" -- \
   "$P/tools/evidence" v1.2.1 --approver @po --target prod --rollback plan --no-mendix
 has "evidence: summary says checks not run" "$P/docs/releases/v1.2.1/summary.md" "Niet uitgevoerd:.*check.sh niet gevonden"
 mkdir -p "$P/checks"; printf '#!/usr/bin/env bash\necho "check.sh: no .mpr found" >&2; exit 2\n' >"$P/checks/check.sh"
-expect "evidence with failing check.sh records exit code" 1 "checks: niet uitgevoerd" -- \
+expect "evidence with failing check.sh records exit code" 1 "Modelchecks uitgevoerd en geslaagd: niet uitgevoerd" -- \
   "$P/tools/evidence" v1.2.2 --approver @po --target prod --rollback plan --no-mendix
 has "evidence: check.sh exit 2 recorded" "$P/docs/releases/v1.2.2/summary.md" "gaf geen JSON \(exit 2\)"
 rm "$P/checks/check.sh"
@@ -254,7 +297,7 @@ printf '| VA-1 | 2026-11-01 | pentest | XSS in zoekveld oplossen | @dev | 2026-1
 NEN7510_TODAY=2026-12-23 expect "kwartaalrapport 2026Q4 writes the report" 0 "written docs/rapportages/2026Q4.md" -- \
   "$P/tools/kwartaalrapport" --quarter 2026Q4
 K="$P/docs/rapportages/2026Q4.md"
-has "kwartaal: release count" "$K" "\| Releases \| 4 \(met volledig bewijs: 1\)"
+has "kwartaal: release count" "$K" "\| Releases \| 4 \(bewijs compleet en release-eisen voldaan: 1; onafhankelijk goedgekeurd: 1\)"
 has "kwartaal: AI share" "$K" "Aandeel AI-ondersteund.*\| 2 \(33%\)"
 has "kwartaal: review coverage from trailers" "$K" "2 van 3 wijzigingsverzoeken hadden de vereiste reviewers"
 has "kwartaal: noodtoegang behind profile" "$K" "Controle noodtoegang .*\| 2 \| >= 60 \| 1 \| \*\*achter\*\*"

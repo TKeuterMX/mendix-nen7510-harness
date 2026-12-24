@@ -6,6 +6,9 @@ description: Design or change who may see patient data in this Mendix app - trea
 
 A care professional sees a patient's data only while they have an active treatment relationship with that patient, or during logged emergency access (skill `break-the-glass`). Everything below makes that true in the model, so it holds for pages, microflows, the client API and services alike.
 
+## Start from the business authorisation model
+Who has a right to which data in care practice is a decision of the care organisation, not of the developer. It lives in `docs/autorisatiemodel.md` (multidisciplinary teams, replacement, on-call, referrals, representatives, minors, admin staff, shared treatment, emergency access, other organisations). Read it before you design roles. When a situation the spec needs is empty there, do not invent the rule: write it as an open question for the product owner. The technical role matrix (spec section 3) follows that model; a technically consistent model can still grant the wrong people access.
+
 ## Domain model (adapt names, keep the shape)
 - `Patient` (documentation contains `[NEN7513]`), and every entity that holds dossier content (`Notitie`, `Meting`, `Verwijzing` ...) linked to `Patient`, each marked `[NEN7513]`.
 - `Zorgverlener` linked 1-1 to `Administration.Account` (or your IdP user entity).
@@ -36,3 +39,4 @@ or
 ## Done when
 - `checks/check.sh` passes (NEN001–NEN004, NEN012 cover this skill).
 - The acceptance tests prove a professional without a relationship sees nothing, and one with an ended relationship sees nothing after the end date.
+- Every situation in `docs/autorisatiemodel.md` that applies to this app maps to a role or rule, and has a test.

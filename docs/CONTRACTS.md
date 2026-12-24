@@ -61,14 +61,31 @@ Writes `docs/releases/<version>/`:
 - `summary.md`: human-readable summary (Dutch) of everything below, plus the sha256 of `evidence.zip`.
 - `manifest.json`: the list of files in the pack with their sha256.
 
-And builds `evidence.zip` (to attach to the release, not committed), holding `checks.json`, `checks.sarif`, `role-matrix.json`, `role-matrix-diff.md`, `changes.json` (commits and PRs since the previous release, with authors, reviewers, approvals and `Assisted-by` trailers), `sbom.json`, `components.md`, `exceptions.tsv`, `keuzes.md`, `tests.json` (if any), `release.json` (approver, deploy target, rollback plan).
+And builds `evidence.zip` (to attach to the release, not committed), holding `checks.json`, `checks.sarif`, `role-matrix.json`, `role-matrix-diff.md`, `changes.json` (commits and PRs since the previous release, with authors, reviewers, approvals and `Assisted-by` trailers), `sbom.json`, `components.md`, `exceptions.tsv`, `keuzes.md`, `tests.json` (if any), `release.json` (approver, deploy target, rollback plan), `inventory.json` (the model inventory behind the role matrix and SBOM).
+
+`manifest.json` carries `status`, four separate states (a pack can be generated without being release-eligible):
+```json
+"status": {"generated": true, "evidence_complete": false, "release_criteria_met": false,
+           "independently_approved": true | false | "onbekend", "approval_detail": "text", "profile": "middel",
+           "criteria": [{"criterion": "Acceptatietests uitgevoerd en geslaagd", "met": false, "detail": "niet aangeleverd"}]}
+```
+- `evidence_complete`: every input the profile requires is present and was executed (checks ran, acceptance tests ran, ZAP ran when the profile requires it, model inventory available, approver, target and rollback recorded).
+- `release_criteria_met`: checks passed; acceptance tests from `tools/acceptance` (`tool` field, non-empty `results`) passed **on the released commit with a clean work tree** (`tests.json` `commit` = release commit, `dirty` false: no tracked changes and no untracked model files); ZAP without high alerts where required; role matrix and inventory read from the released commit (`inventory.json` `commit`, `dirty`); no expired or incomplete exception; target and rollback recorded. Missing, stale, skipped or inconclusive mandatory evidence counts as not met.
+- `independently_approved`: an approver is recorded, is not an author of a change in the release (compared on normalised name and e-mail), and every PR has its required reviewers. `onbekend` when the approver looks like an author (shared name part), when reviews cannot be checked (no GitHub data or trailers), or when model changes have no PR or review data. The approver is free text: the organisation remains responsible for its authenticity. `tools/evidence` does not verify the GitHub attestation; an auditor does (`gh attestation verify`).
+- Criteria per profile: `tools/data/profiles.json` `release_criteria` (proposal; the organisation decides). `complete` (older field) = `evidence_complete` and `release_criteria_met`.
+Exit code: 0 only when the release criteria are met; 1 otherwise, with the unmet criteria on stderr. The pack is written either way, for investigation.
 
 ## `tests.json` (acceptance and DAST, `tools/acceptance`)
 Written to `docs/releases/_current/tests.json` (gitignored; CI artifact) or `--out`. `tools/evidence` copies it into `evidence.zip` and summarises it.
 ```json
-{"generated": "ISO-8601", "app": "path", "results": [{"spec": "file", "test": "name", "status": "passed|failed|skipped", "duration_ms": 0, "error": ""}],
+{"generated": "ISO-8601", "app": "path", "tool": "tools/acceptance", "commit": "git HEAD at test time", "dirty": false, "model_sig": "tools/model-sig", "results": [{"spec": "file", "test": "name", "status": "passed|failed|skipped", "duration_ms": 0, "error": ""}],
  "summary": {"passed": 0, "failed": 0, "skipped": 0}, "zap": {"ran": true, "high": 0, "medium": 0, "low": 0}}
 ```
+
+On release tags, `ci/github/nen7510-acceptance.yml` also signs `tests.json` with GitHub build provenance (`gh attestation verify tests.json --repo <owner>/<repo>`): which workflow, at which commit, produced it.
+
+## Open decisions (`docs/open-besluiten.md`)
+One table row per finding only a person may decide: `| rule | location | proposal | reason | requested | decision |`. Only NEN013 (classification) and EXC001/EXC002 (exceptions) qualify. The Stop hook (`.claude/hooks/stop-lib.py pending`) lets the agent stop when at least one error was parsed, every remaining error is one of those with a row whose rule and location cells match exactly (rows under the `Regel | Locatie` header), and `DONE.md` says "wacht op besluit". All other errors keep sending the agent back. CI keeps blocking until a person records the decision in `checks/dossier-entities.txt` or `checks/exceptions.tsv` and removes the row.
 
 ## Tester report (`docs/verify/report.md`, tester agent)
 First two lines, then a table `requirement | role | check | result | evidence` (result PASS, FAIL or NOT RUN):
@@ -76,7 +93,7 @@ First two lines, then a table `requirement | role | check | result | evidence` (
 model-sig: <tools/model-sig: 16 hex, sha of *.mpr and mprcontents/>
 status: passed | failed | blocked
 ```
-The Stop hook accepts it when model-sig equals the current model, status is passed (or blocked with "not verified" in `DONE.md`), and the session transcript shows an Agent call with `subagent_type` tester. `.nen7510-cache/verify-run.json` (mode 600, gitignored) holds the running app of `tools/acceptance --serve`: url, pid, admin port and password, users, `passwords_file` (outside the repo).
+The tester ends its reply with `tester-report-sha256: <sha256 of report.md>`. The Stop hook accepts the report when model-sig equals the current model, status is passed (or blocked with "not verified" in `DONE.md`), and that sha256 of the current file appears in the tool result of an Agent call with `subagent_type` tester in this session's transcript (`stop-lib.py tester`). The builder can write the file but cannot forge the tester's tool result. `.nen7510-cache/verify-run.json` (mode 600, gitignored) holds the running app of `tools/acceptance --serve`: url, pid, admin port and password, users, `passwords_file` (outside the repo).
 
 ## Agent sessions (`docs/agent-sessions/YYYY-MM-DD_<id8>.json`, SessionEnd hook)
 Keys: `session_id, tool, started, ended, models, turns, tool_counts, files_touched, denials, stop_hook_returns, git_head_end, end_reason`. Metadata only, never prompt or code content. `tools/evidence` puts the sessions since the previous tag under `agent-sessions/` in `evidence.zip`; `tools/audit sessions` lists them.

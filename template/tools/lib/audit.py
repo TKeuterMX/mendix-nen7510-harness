@@ -128,15 +128,19 @@ def cmd_releases(a, root, choices):
         rows.append({"version": v, "date": (man.get("generated") or "")[:10],
                      "checks": (man.get("checks") or {}).get("status", "onbekend"),
                      "approver": (man.get("release") or {}).get("approver") or "",
-                     "zip_sha256": man.get("zip_sha256", ""), "complete": man.get("complete")})
+                     "zip_sha256": man.get("zip_sha256", ""), "complete": man.get("complete"),
+                     "evidence_complete": (man.get("status") or {}).get("evidence_complete"),
+                     "release_criteria_met": (man.get("status") or {}).get("release_criteria_met"),
+                     "independently_approved": (man.get("status") or {}).get("independently_approved")})
     if a.json:
         out_json(rows)
         return 0
     print("Releases%s: %d" % (" vanaf %s" % a.since if a.since else "", len(rows)))
     for r in rows:
-        print("%-12s %s  checks %-15s goedkeurder %-15s volledig %-4s zip %s" % (
-            r["version"], r["date"] or "?", r["checks"], r["approver"] or "ONTBREEKT",
-            "ja" if r["complete"] else "nee", r["zip_sha256"][:16] or "-"))
+        jn = lambda v: {True: "ja", False: "nee", None: "?"}.get(v, str(v))
+        print("%-12s %s  checks %-15s goedkeurder %-15s bewijs %-3s eisen %-3s onafh. %-8s zip %s" % (
+            r["version"], r["date"] or "?", r["checks"], r["approver"] or "ONTBREEKT", jn(r["evidence_complete"]),
+            jn(r["release_criteria_met"]), jn(r["independently_approved"]), r["zip_sha256"][:16] or "-"))
     return 0
 
 

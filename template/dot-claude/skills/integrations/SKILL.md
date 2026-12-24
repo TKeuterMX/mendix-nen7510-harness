@@ -13,7 +13,10 @@ description: Publish or consume REST, OData or other services that carry patient
 - Endpoints, client ids and secrets are constants without a default value, set per environment in the Mendix Portal or your deployment pipeline (rule NEN008). Never in code, never in the model's default value, never in a prompt.
 - TLS only; for healthcare parties prefer mutual TLS with UZI or PKIoverheid certificates.
 
-## NEN 7512 trust level
-For each connection, record in `docs/integrations.md`: the parties, the data, the trust level NEN 7512 requires (how sure both sides must be of each other's identity) and how the authentication meets it. This is the evidence an auditor asks for.
+## NEN 7512 trust level and the exchange dossier
+- For each connection, add a line to `docs/integrations.md`: the parties, the data, the trust level, the authentication and the exchange logging.
+- For each connection that exchanges health data with another organisation, also fill a block in `docs/uitwisseldossier.md` (12 items: purpose, parties, data, legal basis, identity assurance, authorisation, integrity, availability, logging, incident handling, supplier duties, termination).
+- You can draft the technical items (authentication, logging, integrity, availability). Purpose, legal basis, the trust level and the agreements with the other party are decisions for people: leave them as open questions for the product owner and the privacy officer, do not fill them in yourself.
+- Be honest about what this is: guidance for secure integrations. It is not a validated NEN 7512 implementation; the trust requirements and the evidence still need independent validation.
 
 Syntax and options: `mendix skills show mendix-integrations`.

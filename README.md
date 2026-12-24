@@ -1,21 +1,23 @@
 # NEN 7510 harness for Mendix + AI
 
-A ready-to-use, prescriptive basis for building Mendix apps with AI coding agents in Dutch healthcare under **NEN 7510**, **NEN 7513** and **NEN 7512**. Install it into a Mendix app project and you get:
-- the rules the agent follows;
-- the guardrails it cannot cross;
-- automated checks on the Mendix model;
-- CI that a pull request cannot weaken;
-- the evidence your auditor asks for.
+A controlled, verifiable development method for AI-assisted Mendix development in Dutch healthcare. It is aligned with **NEN 7510**, takes **NEN 7513** and **NEN 7512** into account, and is supported by automated development controls and audit evidence. Install it into a Mendix app project and you get:
+- **rules the agent follows** (instructions; an agent can still skip them);
+- **local guardrails** (deny rules and hooks). They apply in Claude Code only, and a determined user or creative shell command can get around them;
+- **automated checks on the Mendix model** (27 NEN rules plus scans). They read the model, not runtime behaviour;
+- **CI checks from a pinned harness version.** A pull request cannot weaken them *if* your platform has branch protection with the check required, CODEOWNERS with real people, and nobody bypasses them as admin. You set that up; the harness cannot;
+- **development evidence** as input for your audit: choices, reviews, check results and release packs. Whether it is enough is up to your organisation and your auditor. Human approvals stay human.
 
 As much as possible is taken off your hands. Where there is a real choice, you make it explicitly, and the choice itself is recorded as audit evidence.
 
-> **There is no such thing as a NEN 7510-certified app.** NEN 7510 certifies the *organisation* that builds and runs an app, for a scope (NEN: "Een los softwareproduct kan geen NEN 7510-certificaat krijgen"). This harness makes the development part of that organisation's ISMS concrete, enforced and provable.
+> **There is no such thing as a NEN 7510-certified app.** NEN 7510 certifies the *organisation* that builds and runs an app, for a scope (NEN: "Een los softwareproduct kan geen NEN 7510-certificaat krijgen"). This harness makes the development part of that organisation's ISMS concrete and checkable. It does not guarantee compliance. The mapping to the standards has not yet been validated by an independent NEN 7510 auditor.
+
+**What the BSN guard does and does not do.** The guard blocks real-looking BSNs in prompts, commands and files. It is one specific safeguard. It does not prove that no patient data reaches the AI: names, diagnoses, letters, screenshots, logs and support tickets carry no BSN. Those are handled first by synthetic test data, by keeping the agent away from production environments, and by a controlled AI processing contract (`model_access`, `beleid/leveranciersregister.md`).
 
 **Status:** work in progress (December 2026).
 - **Tooling:** only the official, platform-supported Mendix CLI (`mendix`, 0.9.0-beta). Apps on Mendix 11.12 and later.
 - **Test status:**
   - 27 model rules (NEN001–NEN032), with one fixture app per defect class.
-  - 74 tool tests, a real end-to-end acceptance run (6 example specs) and vulnerability/secret-scan tests.
+  - 78 tool tests, 11 Stop-hook tests, a real end-to-end acceptance run (6 example specs) and vulnerability/secret-scan tests.
   - All green: `tests/all.sh`.
 
 ---
@@ -43,7 +45,7 @@ As much as possible is taken off your hands. Where there is a real choice, you m
 ---
 
 ## 1. Why this exists
-- **Healthcare organisations must be able to *show* that they work according to NEN 7510.** A certificate is not mandatory, but an independent assessment is. In May 2026 the Dutch inspectorate (IGJ) found that only **6 of 87** larger mental-healthcare organisations it examined could demonstrate this.
+- **Healthcare organisations must be able to *show* that they work according to NEN 7510.** A certificate is not mandatory, but regular independent assessment is. In May 2026 the Dutch inspectorate ([IGJ, 27 May 2026](https://www.igj.nl/documenten/2026/05/27/inspectie-maakt-zich-zorgen-over-informatiebeveiliging-in-de-ggz)) examined a selected group of 87 larger mental-healthcare (GGZ) organisations whose position was unclear. Only **6 of 87** could demonstrate it. That group is not the whole market, so do not read it as a market-wide figure.
 - **AI coding agents speed up building, but not secure building.** In Veracode's 2025 study, 45% of AI-generated code samples contained an OWASP Top 10 flaw. Reviewers then face bigger changes, written faster.
 - **Mendix removes whole classes of flaws, not all of them.** The platform handles injection and XSS, hosting, encryption and backups. The decisions that matter most in healthcare stay with the team: who may read which patient's record, whether every view is logged, and how emergency access works.
   - *Measured while building this harness:* `mendix app check` reports **0 errors** on a test app full of exactly these security defects. The NEN rules in this harness catch all of them.
@@ -53,13 +55,16 @@ As much as possible is taken off your hands. Where there is a real choice, you m
 | Layer | What | Where (in your app project) |
 |---|---|---|
 | **Instructions** | Short rules for the agent, each with its reason and control number. Nine skills with building patterns: access model on the treatment relationship, NEN 7513 inzage logging, break-the-glass, synthetic test data, integrations (NEN 7512), intent → spec, verify, continuity, user lifecycle. A separate `tester` agent that runs the app and tests the builder's work from the spec. | `AGENTS.md`, `CLAUDE.md`, `.claude/skills/`, `.claude/agents/tester.md` |
-| **Enforcement** | Deny rules and hooks: no secrets, no real BSNs in prompts, commands or files, no force-push, no push to main, no merge, no edits to checks, CI, tools, acceptance tests or recorded choices. A Stop hook sends the agent back while checks fail. | `.claude/settings.json`, `.claude/hooks/` |
-| **Checks** | One command, about 6 seconds on a small app. It runs `mendix app check` with security recommendations, 25 NEN rules on the Mendix model and a BSN scan, and writes text, JSON and SARIF. | `checks/check.sh` |
-| **CI and review** | The checks run from the *pinned harness version*, so a PR cannot weaken them. A fresh agent reviews first, against risk tiers. CODEOWNERS covers the critical paths, and AI-written commits must carry an `Assisted-by` trailer. | `.github/` (or GitLab / Azure DevOps), `REVIEW.md`, `CODEOWNERS` |
+| **Enforcement** (Claude Code only) | Deny rules and hooks: no secrets, no real BSNs in prompts, commands or files, no force-push, no push to main, no merge, no edits to checks, CI, tools, acceptance tests or recorded choices. A Stop hook sends the agent back while checks fail (only NEN013 classification and exceptions may wait for a person in `docs/open-besluiten.md`) and while no current tester report exists. | `.claude/settings.json`, `.claude/hooks/` |
+| **Checks** | One command, about 6 seconds on a small app. It runs `mendix app check` with security recommendations, 27 NEN rules on the Mendix model, a BSN scan and a secret scan, and writes text, JSON and SARIF. | `checks/check.sh` |
+| **CI and review** | The checks run from the *pinned harness version*, so a PR cannot weaken them once branch protection requires the job (you set that up). A fresh agent reviews first, against risk tiers. CODEOWNERS covers the critical paths, and AI-written commits must carry an `Assisted-by` trailer. | `.github/` (or GitLab / Azure DevOps), `REVIEW.md`, `CODEOWNERS` |
 | **Evidence** | Recorded choices and owners. A generated development dossier (5W+H per control, SoA lines). Per-release evidence packs with hashes. Audit queries with repeatable sampling. A quarterly report for management review. | `keuzes.md`, `tools/`, `docs/` |
-| **Policy templates** (Dutch) | Development policy incl. AI, supplier register, test-data policy, log review, incident procedure (Cbw and GDPR deadlines), RACI, training record | `beleid/` |
+| **Policy templates** (Dutch) | Development policy incl. AI, supplier register with AI fields, test-data policy, log review, incident procedure (three separate assessments: security incident, data breach, Cbw), RACI, training record | `beleid/` |
+| **Evidence templates** (Dutch) | Application risk analysis with release criteria, business authorisation model, NEN 7512 exchange dossier per integration, intent, spec, components, release checklist | `docs/` |
 
-Every part maps to a control, and the map says honestly how hard each guarantee is: [docs/CONTROL-MAP.md](docs/CONTROL-MAP.md).
+Every part maps to a control, and the map gives each control an assurance level, its source, the evidence and what stays with the organisation: [docs/CONTROL-MAP.md](docs/CONTROL-MAP.md).
+
+The harness has three parts that can be adopted separately (they are still in one repository): the **development harness** (agent rules, skills, model checks), the **NEN7513InzageLog** module, and **development assurance** (evidence, reports, approvals, management review). Teams with other agents or CI can take the parts that fit.
 
 ## 3. Quick start
 
@@ -113,7 +118,8 @@ To run setup without prompts (for example in a script), pass every choice with `
 - **`ai_tool`** decides whether hooks and deny rules apply. Only Claude Code has them; with other tools CI is the hard control.
 - **`vcs_ci`** decides which pipeline is installed.
 - **`hosting`** decides which controls the dossier marks "n.v.t., omdat de leverancier…".
-- **`profile`** sets the frequencies below. They are proposals, so set your own in your ISMS.
+- **`profile`** sets the frequencies below. They are proposals, so set your own in your ISMS. The profile follows from the organisation; the risk of one app follows from `docs/risicoanalyse.md`, which can raise the bar for that app.
+- **`idp`** records intent, not proof. The evidence for authentication and accounts is: the deployed IdP and app configuration, the policies actually applied (MFA, conditional access), periodic role review, a joiner/mover/leaver process, how temporary and external staff get and lose access, and how service identities are managed. Mendix (platform, SSO module), your infrastructure team (IdP, policies) and the organisation (HR process, role owners) each own a part; record who owns what in `beleid/raci.md`. Skill `user-lifecycle` covers the app side.
 
 | Activity | klein | middel | ziekenhuis |
 |---|---|---|---|
@@ -145,11 +151,11 @@ People own intent, approval, merges and releases. The agent drafts, builds, chec
 
    A person signs off. The acceptance tests go into `tests/acceptance/`, which the agent may not edit.
 3. **Build.** The agent builds with the official Mendix CLI, following the skills.
-4. **Check.** `checks/check.sh` runs. The Stop hook sends the agent back while it fails, at most three times, then hands over to a person.
-5. **Verify, by someone else.** The builder does not test its own work (four-eyes, 8.25/8.29). The `verify` skill hands the change to the `tester` agent, which works from the spec with a fresh context: it writes synthetic users and seed data in `tests/verify/`, starts a throw-away copy with `tools/acceptance --serve`, walks every role in a browser (a patient without or with an ended treatment relationship must stay invisible, also through search, direct URLs and APIs; opening a record must write an inzage event), stops the app and writes `docs/verify/report.md` with the model signature it tested. The Stop hook does not let the builder finish a model change without a current report from the tester (passed, or blocked and written up as "not verified").
+4. **Check.** `checks/check.sh` runs. The Stop hook sends the agent back while it fails, at most three times, then hands over to a person. A finding only a person may decide (does this entity hold patient data, NEN013; an exception) goes into `docs/open-besluiten.md` with a proposal; the agent then stops with "wacht op besluit" in `DONE.md`, and CI blocks the merge until a person records the decision.
+5. **Verify, by someone else.** The builder does not test its own work (four-eyes, 8.25/8.29). The `verify` skill hands the change to the `tester` agent, which works from the spec with a fresh context: it writes synthetic users and seed data in `tests/verify/`, starts a throw-away copy with `tools/acceptance --serve`, walks every role in a browser (a patient without or with an ended treatment relationship must stay invisible, also through search, direct URLs and APIs; opening a record must write an inzage event), stops the app and writes `docs/verify/report.md` with the model signature it tested. The Stop hook does not let the builder finish a model change without a current report from the tester (passed, or blocked and written up as "not verified"); the report must be byte for byte the one the tester returned (its sha256 is in the tester's reply in the session transcript). This is developer verification by a second agent, not independent acceptance: the protected acceptance tests in `tests/acceptance/` and the human release approval stay separate steps. Run the tester in a disposable environment with synthetic data only.
 6. **Pull request.** Small, one intent per branch. AI commits carry `Assisted-by: <tool> <model>`. The PR template asks for the risk tier and the evidence.
 7. **Review.** The tier follows from the paths touched, not from the author. A fresh agent reviews first against `REVIEW.md` (at most five nits). Then one person reviews, or two for tier *critical*, one of them a CODEOWNER.
-8. **Release.** A person approves and deploys. `tools/evidence <version> --approver … --target … --rollback "…"` writes the release evidence. Follow `docs/releasechecklist.md`.
+8. **Release.** A person approves and deploys. `tools/evidence <version> --approver … --target … --rollback "…"` writes the release evidence and reports four states: evidence generated, evidence complete for the profile, release criteria met (checks passed, acceptance tests passed on exactly this commit, no expired exceptions, and more per profile in `tools/data/profiles.json`), and independently approved (the approver is not an author of the release). It exits 0 only when the release criteria are met; an incomplete pack is still written for investigation. Follow `docs/releasechecklist.md`.
 
 **Risk tiers** (`REVIEW.md`):
 
@@ -240,6 +246,8 @@ Log reviews done in the app are exported by the companion module as CSV (`date,t
 Only CI and code-owner review apply to every tool and every person. Do not merge without them.
 
 ## 10. CI: checks a pull request cannot weaken
+This holds only with the platform settings at the end of this section. Without required checks and branch protection, a pull request can still be merged with red or missing checks.
+
 - **Pinned harness.** `.nen7510-harness` records the harness version, its repository and a hash of `checks/`. The CI job does four things:
   1. installs the pinned Mendix CLI and verifies the installer's sha256;
   2. clones the harness at the pinned version;
@@ -272,7 +280,7 @@ A separate Mendix module (Marketplace, in preparation; Mendix 11.12+). Until it 
 - **"Wie zag dit dossier":** an overview for auditors and reviewers. Each lookup is itself logged.
 - **CSV export** of reviews for the quarterly report.
 - **Storage:** `LogStore` is `AppEntity` (default) or `Forward` (asynchronous POST to your SIEM with retry). With Advanced Audit Trail, the commit is captured as well.
-- **Retention:** a scheduled cleanup that deletes only when explicitly switched on, and logs every run.
+- **Retention:** a scheduled cleanup that deletes only when explicitly switched on, and logs every run. The module's default (1825 days, cleanup off) is a placeholder, not a retention decision: see `beleid/logcontrole.md`.
 
 The harness rules NEN009, NEN010, NEN016 and NEN026 expect this module, or your own module with the same shape. The module itself passes all harness checks with 0 errors and 0 warnings.
 
@@ -284,7 +292,12 @@ These are paid Mendix products. The harness works fully without them.
 ## 13. Limitations and known gaps
 These are stated plainly so that nobody has to find them for you:
 - **Scope.** The harness covers the development side. The ISMS itself, the risk analysis, the full Statement of Applicability, HR, physical security, endpoint management and the pentest stay with the organisation.
+- **Assurance level.** Most controls reach *Configured* or *Implemented*; some are *Verified* by tests. None is *Operationally demonstrated* or *Independently assessed* by the harness alone: that takes your evidence over a period and an auditor. See the levels in [docs/CONTROL-MAP.md](docs/CONTROL-MAP.md).
 - **Local enforcement.** Hooks and deny rules apply only in Claude Code, and can be bypassed through creative shell commands. CI and code-owner review are the hard controls.
+- **Patient data without a BSN.** The BSN guard does not catch names, diagnoses, letters or screenshots. Synthetic data, environment separation and the AI processing contract carry that risk.
+- **Evidence completeness and provenance.** Since v0.3.0 a release pack reports four separate states (generated, evidence complete, release criteria met, independently approved) and only counts acceptance results run on the released commit with a clean work tree ([docs/CONTRACTS.md](docs/CONTRACTS.md)). On GitHub, `tests.json` gets a signed build-provenance attestation on release tags. Still open: correspondence between the released commit and the package actually deployed (the deploy step is the customer's), and independent retention of the evidence (store `evidence.zip` outside the repository under the organisation's retention policy).
+- **Checksums are not provenance.** Hashes show that a pack did not change. They do not show who made it, from which inputs, or that the tested build is the deployed one.
+- **NEN 7512.** The integration guidance and `docs/uitwisseldossier.md` support secure exchange; they are not a validated NEN 7512 implementation.
 - **Vulnerability scan:** Marketplace modules and widgets without npm metadata are listed but not scanned; a JAR without `pom.properties` is only identified when its name is known. An exception for `lib@version` also covers vulnerabilities published later for that version, so give it a short expiry.
 - **Acceptance runner:** ZAP runs unauthenticated (spider and passive scan); the example specs assume Mendix list views and `/login.html`, so adapt them; passwords come from environment variables and must meet the app's password policy.
 - **Agent sessions:** the SessionEnd hook records Claude Code sessions only; other tools leave no session record.
@@ -307,19 +320,20 @@ ci/                     GitHub, GitLab, Azure DevOps and Team Server pipelines; 
 adapters/               Copilot and Cursor instructions (point to AGENTS.md)
 template/               what setup installs (dot-claude/ becomes .claude/)
   AGENTS.md CLAUDE.md REVIEW.md
-  dot-claude/           settings.json (deny rules, hooks), hooks/, skills/ (9)
+  dot-claude/           settings.json (deny rules, hooks), hooks/, skills/ (9), agents/tester.md
   checks/               check.sh, nen-rules/*.scm, report.py, bsn-scan.py, exceptions.tsv, dossier-entities.txt
-  tools/                dossier, evidence, audit, kwartaalrapport (+ data/controls.json, data/profiles.json)
-  docs/                 intent, spec, components, integrations, decisions, releasechecklist
+  tools/                dossier, evidence, audit, kwartaalrapport, acceptance (--serve/--stop), model-sig (+ data/controls.json, data/profiles.json)
+  docs/                 intent, spec, components, integrations, uitwisseldossier, risicoanalyse, autorisatiemodel, open-besluiten, decisions, releasechecklist
   beleid/               Dutch ISMS policy templates
   tests/acceptance/     protected acceptance tests
+  tests/verify/         the tester agent's own users, seed and browser walks
 docs/                   CONTROL-MAP.md, CONTRACTS.md, MENDIX-CLI-NOTES.md, claude-code-user-settings.md
-tests/                  fixture apps with planted defects, rule tests, tool tests (tests/all.sh)
+tests/                  fixture apps with planted defects, rule tests, tool tests, Stop-hook tests (tests/all.sh)
   acceptance-runner/    end-to-end run of tools/acceptance on a small patient app (slow; needs MxBuild)
 ```
 
 ## 15. Testing and updating the harness
-- **`tests/all.sh`** builds two fixture apps with the official CLI, one with a planted defect per rule variant and one clean. It asserts that every rule fires on the first and none on the second, and tests exceptions, JSON and SARIF, the BSN scan and all tools (61 tests). Use `--no-build` to reuse the fixtures.
+- **`tests/all.sh`** builds two fixture apps with the official CLI, one with a planted defect per rule variant and one clean. It asserts that every rule fires on the first and none on the second, and tests exceptions, JSON and SARIF, the BSN scan, all tools (78 tests) and the Stop hook (11 tests). Use `--no-build` to reuse the fixtures.
 - **Updating a project:** pull the new harness version, then rerun `bin/setup <app> --force` with the same `--set` values (they are listed in `.nen7510-choices`). Commit the changed files and the new `.nen7510-harness` in one critical-tier pull request, and CI then checks against the new version.
 - **Adding a rule:**
   1. add `template/checks/nen-rules/NENxxx.scm` with a header (control and why);
@@ -327,7 +341,24 @@ tests/                  fixture apps with planted defects, rule tests, tool test
   3. add the rule to `docs/CONTROL-MAP.md` and `template/tools/data/controls.json`.
 
 ## 16. Design sources
-- **NEN standards:** NEN 7510-1:2024 and NEN 7510-2:2024+A1:2026 (ISO/IEC 27001/27002:2022 plus healthcare additions), NEN 7513:2024 (logging, based on ISO 27789), NEN 7512.
+
+### Standards and laws (editions)
+This is the one place that lists which edition the harness cites. Before you make a formal claim, check two more things per row with your auditor or lawyer: which version the law designates for the legal obligation, and which edition your certification body audits against. They can differ from the latest publication. The harness does not claim to know them.
+
+| Standard or law | Edition cited by the harness | Still to verify |
+|---|---|---|
+| NEN 7510-1 (ISMS) | NEN 7510-1:2024 | designated version for the legal obligation; certification edition; transition dates |
+| NEN 7510-2 (controls) | NEN 7510-2:2024 (numbering as ISO/IEC 27002:2022); amendment A1:2026 as cited by NEN, to verify | designated version; certification edition; amendment A1 status and content |
+| NEN 7513 (access logging) | NEN 7513:2024 | designated version; certification edition |
+| NEN 7512 (trust in exchange) | no edition cited | latest edition; designated version; certification edition |
+| AVG / GDPR | Regulation (EU) 2016/679 | — |
+| Wabvpz, Besluit elektronische gegevensverwerking door zorgaanbieders | current text, not checked article by article | which NEN editions the Besluit designates |
+| WGBO, Wegiz | not used for specific claims | applicability per app |
+| Cyberbeveiligingswet (NIS2) | NIS2 Directive (EU) 2022/2555, art. 23 deadlines | commencement date, whether the organisation is in scope, significant-incident thresholds, reporting route |
+| EU AI Act | Regulation (EU) 2024/1689, art. 4 (AI literacy) cited in the training template | applicability depends on the AI system and the organisation's role |
+| MDR | not covered | whether the app qualifies as medical device software |
+
+- **NEN standards:** NEN 7510-1 and NEN 7510-2 (ISO/IEC 27001/27002:2022 plus healthcare additions), NEN 7513 (logging, based on ISO 27789), NEN 7512. Editions: see the table above.
 - **Anthropic: *The path to an AI-native SDLC: where and how to start*:**
   - risk tiers;
   - intent → spec;
@@ -358,7 +389,7 @@ tests/                  fixture apps with planted defects, rule tests, tool test
   - supplier assurance reports;
   - Cbw reporting deadlines;
   - effort proportional to size.
-- **IGJ (27 May 2026):** *Inspectie maakt zich zorgen over informatiebeveiliging in de ggz*.
+- **IGJ (27 May 2026):** *Inspectie maakt zich zorgen over informatiebeveiliging in de ggz* (6 of 87 in a selected group of larger GGZ organisations).
 - **Veracode (2025):** *GenAI Code Security Report*.
 
 ## 17. FAQ
@@ -372,7 +403,10 @@ No. It covers secure development, and states what remains yours.
 Yes. The checks, CI, exceptions register, evidence and tools work on any 11.12+ app, whoever or whatever changed the model. Only the agent rules and hooks are AI-specific.
 
 **Can the agent switch a rule off?**
-Not quietly. Checks, tools, CI, exceptions and the dossier list are protected in three places: by deny rules locally, by CODEOWNERS on the paths, and by the pinned hash in CI.
+Not quietly, provided your platform is set up as in section 10. Checks, tools, CI, exceptions and the dossier list are protected in three places: by deny rules locally (Claude Code only), by CODEOWNERS on the paths, and by the pinned hash in CI.
+
+**Does the BSN guard keep patient data out of the AI?**
+Only data with a BSN. See the note at the top: synthetic data, no agent access to production and a controlled AI contract do the rest.
 
 **Why only the official Mendix CLI?**
 It is platform-supported, writes the model with Mendix's own engine, and runs the same check as Studio Pro. One engine means the checks see what Studio Pro and MxBuild see.
