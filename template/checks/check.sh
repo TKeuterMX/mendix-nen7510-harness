@@ -24,6 +24,12 @@
 # Only the official Mendix CLI (mendix, Mendix 11.12+) is used.
 set -u
 export DENO_NO_UPDATE_CHECK=1
+# mendix app check needs a JDK (CE6208 without one). Find it when JAVA_HOME is unset or wrong.
+if [ ! -x "${JAVA_HOME:-/nonexistent}/bin/java" ]; then
+  jh=$(/usr/libexec/java_home -v 21+ 2>/dev/null) || jh=""
+  [ -z "$jh" ] && command -v java >/dev/null 2>&1 && jh=$(cd "$(dirname "$(readlink -f "$(command -v java)" 2>/dev/null || command -v java)")/.." && pwd)
+  [ -n "$jh" ] && export JAVA_HOME="$jh"
+fi
 
 here=$(cd "$(dirname "$0")" && pwd)
 fast=0; sarif=""; json=""; app=""

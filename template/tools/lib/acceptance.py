@@ -17,6 +17,10 @@ What it does, in order:
  6. optional --zap: OWASP ZAP baseline (docker) against the running app; alerts become results (high = failed);
  7. writes tests.json (docs/releases/_current/tests.json or --out) and stops the app it started.
 
+--serve (for the tester agent, skill verify): steps 1-4 only, with users.json and seed.scm from --dir (default
+tests/verify), then leaves the app running and writes .nen7510-cache/verify-run.json (url, users, a password file
+outside the repo, pid, admin port). `tools/acceptance --stop` shuts that app down again.
+
 Exit: 0 all passed; 1 a test failed, or --zap was asked and could not run; 2 the run could not be done (tests.json
 then says "niet uitgevoerd" with the reason). Python 3 standard library only.
 """
@@ -114,7 +118,7 @@ def scheme_str(s):
 def load_users(tdir):
     path = os.path.join(tdir, "users.json")
     if not os.path.isfile(path):
-        raise Stop("tests/acceptance/users.json ontbreekt")
+        raise Stop("%s ontbreekt" % os.path.relpath(path))
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
     users = data.get("users") or []
@@ -234,6 +238,116 @@ class Runtime:
                     os.killpg(self.proc.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
+
+
+def prepare_and_start(a, mpr, mx, tdir, data, users, passwords, work, logfile):
+    copy = os.path.join(work, "app")
+    log("kopie van de app in %s" % copy)
+    shutil.copytree(os.path.dirname(mpr), copy, ignore=COPY_IGNORE, symlinks=True)
+    cmpr = os.path.join(copy, os.path.basename(mpr))
+    seed_path = os.path.join(tdir, "seed.scm")
+    seed = open(seed_path, encoding="utf-8").read() if os.path.isfile(seed_path) else ""
+    ov = os.path.join(work, "overlay.scm")
+    open(ov, "w", encoding="utf-8").write(overlay_script(data, users, seed))
+    env = dict(os.environ, DENO_NO_UPDATE_CHECK="1", JAVA_HOME=java_home())
+    log("overlay: %d testgebruiker(s)%s (mendix script run)" % (len(users), " + seed.scm" if seed else ""))
+    p = subprocess.run([mx, "script", "run", cmpr, ov, "--value"], env=env, capture_output=True, text=True, timeout=600)
+    if "app-saved" not in p.stdout:
+        raise Stop("overlay mislukte: %s" % (p.stdout + p.stderr).strip()[-1500:])
+    log("bouwen (mendix app build)")
+    pkg = os.path.join(work, "pkg", "app.zip")
+    os.makedirs(os.path.dirname(pkg))
+    if run([mx, "app", "build", cmpr, "-o", pkg], 1800, env=env, logfile=logfile) != 0:
+        raise Stop("mendix app build mislukte:\n" + tail(logfile))
+    rdir = os.path.join(work, "run")
+    with zipfile.ZipFile(pkg) as z:
+        z.extractall(rdir)
+    for f in glob.glob(os.path.join(rdir, "bin", "*")):
+        os.chmod(f, 0o755)
+    port = a.port or free_port()
+    if a.port and not port_free(port):
+        raise Stop("poort %d is bezet" % port)
+    rt = Runtime(rdir, port, free_port(), os.path.join(work, "runtime.log"))
+    log("starten op %s" % rt.url)
+    rt.start()
+    try:
+        rt.wait_ready(a.timeout)
+        for u in users:
+            r = rt.admin("update_admin_user", {"username": u["name"], "password": passwords[u["key"]]})
+            if r.get("result") != 0:
+                raise Stop("wachtwoord zetten voor %s mislukte: %s" % (u["name"], r.get("message")))
+    except BaseException:
+        rt.stop()
+        raise
+    return rt
+
+
+def serve(a, root, state):
+    """--serve: start the app with synthetic users and data for the tester agent and leave it running."""
+    if os.path.isfile(state):
+        print("acceptance --serve: er draait al een app (zie %s); stop die eerst met tools/acceptance --stop"
+              % os.path.relpath(state, root), file=sys.stderr)
+        return 2
+    tdir = os.path.abspath(a.dir) if a.dir else os.path.join(root, "tests", "verify")
+    work = tempfile.mkdtemp(prefix="nen-verify-")
+    logfile = os.path.join(work, "acceptance.log")
+    try:
+        mpr = find_mpr(root)
+        mx = mendix_bin()
+        data, users = load_users(tdir)
+        passwords = {u["key"]: os.environ.get(u["password_env"]) or "Vfy-" + secrets.token_urlsafe(18) for u in users}
+        rt = prepare_and_start(a, mpr, mx, tdir, data, users, passwords, work, logfile)
+    except (Stop, subprocess.TimeoutExpired) as e:
+        print("acceptance --serve: niet gestart: %s\nlogs in %s" % (e, work), file=sys.stderr)
+        return 2
+    pwfile = os.path.join(work, "passwords.json")
+    fd = os.open(pwfile, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump({u["name"]: passwords[u["key"]] for u in users}, f)
+    os.makedirs(os.path.dirname(state), exist_ok=True)
+    info = {"url": rt.url, "pid": rt.proc.pid, "admin_port": rt.admin_port, "admin_pass": rt.admin_pass,
+            "users": [{"name": u["name"], "roles": u["roles"], "note": u.get("note", "")} for u in users],
+            "passwords_file": pwfile, "work": work, "started": nl.now_iso()}
+    fd = os.open(state, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(info, f, indent=1)
+    print("app draait op %s (pid %d)\ngebruikers: %s\nwachtwoorden (buiten de repo): %s\ngegevens: %s\n"
+          "stoppen: tools/acceptance --stop" % (rt.url, rt.proc.pid, ", ".join(u["name"] for u in users), pwfile,
+                                                os.path.relpath(state, root)))
+    return 0
+
+
+def stop_served(state):
+    if not os.path.isfile(state):
+        print("acceptance --stop: geen app van --serve gevonden")
+        return 0
+    info = json.load(open(state))
+    rt = Runtime(None, 0, info["admin_port"], os.devnull)
+    rt.admin_pass = info["admin_pass"]
+
+    class P:  # minimal stand-in for the Popen object of the process that --serve started
+        pid = info["pid"]
+
+        def poll(self):
+            try:
+                os.kill(self.pid, 0)
+                return None
+            except ProcessLookupError:
+                return 0
+
+        def wait(self, t):
+            end = time.time() + t
+            while time.time() < end:
+                if self.poll() is not None:
+                    return 0
+                time.sleep(1)
+            raise subprocess.TimeoutExpired("app", t)
+    rt.proc = P()
+    rt.stop()
+    os.remove(state)
+    shutil.rmtree(info.get("work", ""), ignore_errors=True)
+    print("app gestopt (pid %d)" % info["pid"])
+    return 0
 
 
 def node_env(tdir, url, users, passwords, extra=None):
@@ -377,9 +491,18 @@ def main(argv=None):
     ap.add_argument("--out", help="tests.json path (default: docs/releases/_current/tests.json)")
     ap.add_argument("--specs", nargs="*", help="only these spec files")
     ap.add_argument("--timeout", type=int, default=600, help="seconds to wait for the app to start (default 600)")
+    ap.add_argument("--serve", action="store_true", help="build, seed and start the app for the tester agent, run no "
+                    "specs, leave it running; details in .nen7510-cache/verify-run.json")
+    ap.add_argument("--dir", help="folder with users.json and seed.scm for --serve (default tests/verify)")
+    ap.add_argument("--stop", action="store_true", help="stop the app that --serve started")
     a = ap.parse_args(argv)
 
     root = os.path.abspath(a.app) if a.app else nl.project_root()
+    state = os.path.join(root, ".nen7510-cache", "verify-run.json")
+    if a.stop:
+        return stop_served(state)
+    if a.serve:
+        return serve(a, root, state)
     tdir = os.path.join(root, "tests", "acceptance")
     out = os.path.abspath(a.out) if a.out else os.path.join(root, "docs", "releases", "_current", "tests.json")
     work = tempfile.mkdtemp(prefix="nen-acceptance-")
@@ -404,46 +527,9 @@ def main(argv=None):
             passwords[u["key"]] = pw
         ensure_playwright(tdir, logfile)
 
-        # 1-2. Throw-away copy + overlay (demo users, seed).
-        copy = os.path.join(work, "app")
-        log("kopie van de app in %s" % copy)
-        shutil.copytree(os.path.dirname(mpr), copy, ignore=COPY_IGNORE, symlinks=True)
-        cmpr = os.path.join(copy, os.path.basename(mpr))
-        seed_path = os.path.join(tdir, "seed.scm")
-        seed = open(seed_path, encoding="utf-8").read() if os.path.isfile(seed_path) else ""
-        ov = os.path.join(work, "overlay.scm")
-        open(ov, "w", encoding="utf-8").write(overlay_script(data, users, seed))
-        env = dict(os.environ, DENO_NO_UPDATE_CHECK="1")
-        log("overlay: %d testgebruiker(s)%s (mendix script run)" % (len(users), " + seed.scm" if seed else ""))
-        p = subprocess.run([mx, "script", "run", cmpr, ov, "--value"], env=env, capture_output=True, text=True, timeout=600)
-        if "app-saved" not in p.stdout:
-            raise Stop("overlay mislukte: %s" % (p.stdout + p.stderr).strip()[-1500:])
-
-        # 3. Build + start.
-        log("bouwen (mendix app build)")
-        pkg = os.path.join(work, "pkg", "app.zip")
-        os.makedirs(os.path.dirname(pkg))
-        if run([mx, "app", "build", cmpr, "-o", pkg], 1800, env=env, logfile=logfile) != 0:
-            raise Stop("mendix app build mislukte:\n" + tail(logfile))
-        rdir = os.path.join(work, "run")
-        with zipfile.ZipFile(pkg) as z:
-            z.extractall(rdir)
-        for f in glob.glob(os.path.join(rdir, "bin", "*")):
-            os.chmod(f, 0o755)
-        port = a.port or free_port()
-        if a.port and not port_free(port):
-            raise Stop("poort %d is bezet" % port)
-        rt = Runtime(rdir, port, free_port(), os.path.join(work, "runtime.log"))
-        log("starten op %s" % rt.url)
-        rt.start()
-        rt.wait_ready(a.timeout)
+        # 1-4. Throw-away copy + overlay (demo users, seed), build, start, passwords via the admin API.
+        rt = prepare_and_start(a, mpr, mx, tdir, data, users, passwords, work, logfile)
         doc["url"] = rt.url
-
-        # 4. Passwords via the admin API (never in a file).
-        for u in users:
-            r = rt.admin("update_admin_user", {"username": u["name"], "password": passwords[u["key"]]})
-            if r.get("result") != 0:
-                raise Stop("wachtwoord zetten voor %s mislukte: %s" % (u["name"], r.get("message")))
 
         # 5. Specs.
         uses_pw_test = any("@playwright/test" in open(s, encoding="utf-8").read() for s in specs)

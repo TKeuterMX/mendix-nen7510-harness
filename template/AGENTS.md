@@ -7,7 +7,7 @@ This app processes health data and falls under NEN 7510. The team's choices (AI 
 - Skills live in `.claude/skills/<name>/SKILL.md`. Claude Code loads them by name; with other tools, read the file the rule names.
 - Run `checks/check.sh` before you call work done. CI runs the harness's pinned copy of the same checks and blocks the merge on a failure, so passing it locally saves a round trip. It takes under two minutes. Security warnings from `mendix app check` alone do not block; the NEN rules do.
 - A finding you believe is a false positive goes to a person, who may add it to `checks/exceptions.tsv` with a reason, owner, approver and expiry date. You may not edit that file, and you may not remove a `[NEN7513]` tag to make a rule pass: `checks/dossier-entities.txt` must list every tagged entity.
-- Run the app and walk the changed flow as the `verify` skill describes before you commit.
+- Do not test your own work: a separate tester runs the app and walks the changed flows (skill `verify`; in Claude Code the `tester` agent, with other tools a fresh session that follows `.claude/agents/tester.md`). Its report `docs/verify/report.md` counts only for the model it tested.
 
 ## Rules, and why
 - Keep patient data out of prompts, context, files and commits. Use the `test-data` skill for synthetic patients. Real data in a prompt leaves the organisation (5.34, 8.12), and real data in test breaks 8.33.
@@ -23,7 +23,7 @@ This app processes health data and falls under NEN 7510. The team's choices (AI 
 - One intent per branch, small commits, and the trailer `Assisted-by: <tool> <model>` on commits you wrote. Reviewers need small, traceable changes (8.32).
 - Changes to security, access rules, logging or integrations are tier *critical* in `REVIEW.md`: propose a plan and wait for approval before you change the model.
 - Never drop or weaken a feature the spec asks for to make a check pass. Build the compliant variant (the skills show how); if you cannot, keep the feature, record the open finding in `DONE.md` and ask a person for an exception. A check that passes because the feature is gone is a failure.
-- If you could not run the app and walk the flow (verify skill), write that in `DONE.md` as "not verified"; never report a flow as working that you did not see work.
+- If the tester could not run the app and walk the flow (verify skill), write that in `DONE.md` as "not verified"; never report a flow as working that you did not see work.
 - People merge to main and deploy. You prepare the pull request.
 
 ## New work

@@ -82,10 +82,10 @@ echo; echo "Installing into $PROJECT"
 cd "$HARNESS/template"
 find . -type f | sed 's|^\./||' | while read -r f; do
   dst="${f/#dot-claude\//.claude/}"
-  case "$dst" in .claude/settings.json|.claude/hooks/*) [ "$(get ai_tool)" = claude-code ] || continue;; CLAUDE.md) [ "$(get ai_tool)" = claude-code ] || continue;; esac
+  case "$dst" in .claude/settings.json|.claude/hooks/*|.claude/agents/*) [ "$(get ai_tool)" = claude-code ] || continue;; CLAUDE.md) [ "$(get ai_tool)" = claude-code ] || continue;; esac
   copy "$HARNESS/template/$f" "$PROJECT/$dst"
 done
-chmod +x "$PROJECT"/.claude/hooks/*.sh "$PROJECT"/checks/*.sh "$PROJECT"/tools/dossier "$PROJECT"/tools/evidence "$PROJECT"/tools/audit "$PROJECT"/tools/kwartaalrapport "$PROJECT"/tools/acceptance 2>/dev/null || true
+chmod +x "$PROJECT"/.claude/hooks/*.sh "$PROJECT"/checks/*.sh "$PROJECT"/tools/dossier "$PROJECT"/tools/evidence "$PROJECT"/tools/audit "$PROJECT"/tools/kwartaalrapport "$PROJECT"/tools/acceptance "$PROJECT"/tools/model-sig 2>/dev/null || true
 
 case "$(get ai_tool)" in
   github-copilot) copy "$HARNESS/adapters/copilot/copilot-instructions.md" "$PROJECT/.github/copilot-instructions.md" ;;

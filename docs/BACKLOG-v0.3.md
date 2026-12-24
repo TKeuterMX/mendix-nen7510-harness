@@ -4,6 +4,8 @@ Done in v0.2.1 (tuned on spec S1 after the pilot): sandbox allows localhost and 
 
 Done in v0.2.2 (pilot 2): browser checks of the agent live in the writable `tests/verify/` (excluded from the sandbox as `node tests/verify/*`), `tests/acceptance/` stays protected; `registry.npmjs.org` allowed so Playwright can be installed.
 
+Done in v0.2.3 (pilot 3): Opus skipped the browser walk ("time limit", port and seed trouble) while Sonnet did it with workarounds. Verification now belongs to a separate `tester` agent (fresh context, works from the spec); `tools/acceptance --serve/--stop` starts a seeded throw-away copy in one command; the Stop hook requires a tester report for the current model (`tools/model-sig`); `check.sh` finds a JDK itself.
+
 Open:
 
 - NEN009/NEN020: export via a nanoflow that calls a logging microflow is flagged; decide whether a server-side logged export through a nanoflow trigger is acceptable or must be a microflow.

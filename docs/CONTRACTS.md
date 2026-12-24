@@ -70,5 +70,13 @@ Written to `docs/releases/_current/tests.json` (gitignored; CI artifact) or `--o
  "summary": {"passed": 0, "failed": 0, "skipped": 0}, "zap": {"ran": true, "high": 0, "medium": 0, "low": 0}}
 ```
 
+## Tester report (`docs/verify/report.md`, tester agent)
+First two lines, then a table `requirement | role | check | result | evidence` (result PASS, FAIL or NOT RUN):
+```
+model-sig: <tools/model-sig: 16 hex, sha of *.mpr and mprcontents/>
+status: passed | failed | blocked
+```
+The Stop hook accepts it when model-sig equals the current model, status is passed (or blocked with "not verified" in `DONE.md`), and the session transcript shows an Agent call with `subagent_type` tester. `.nen7510-cache/verify-run.json` (mode 600, gitignored) holds the running app of `tools/acceptance --serve`: url, pid, admin port and password, users, `passwords_file` (outside the repo).
+
 ## Agent sessions (`docs/agent-sessions/YYYY-MM-DD_<id8>.json`, SessionEnd hook)
 Keys: `session_id, tool, started, ended, models, turns, tool_counts, files_touched, denials, stop_hook_returns, git_head_end, end_reason`. Metadata only, never prompt or code content. `tools/evidence` puts the sessions since the previous tag under `agent-sessions/` in `evidence.zip`; `tools/audit sessions` lists them.

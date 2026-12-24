@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Print a content hash of the Mendix model (*.mpr plus mprcontents/). The tester agent writes it into its report;
+# the Stop hook compares it with the model of the moment, so a report only counts for the model it tested.
+set -u
+cd "${1:-${CLAUDE_PROJECT_DIR:-.}}" || exit 2
+{ ls *.mpr >/dev/null 2>&1 && shasum *.mpr; [ -d mprcontents ] && find mprcontents -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum; } 2>/dev/null \
+  | shasum | cut -c1-16
