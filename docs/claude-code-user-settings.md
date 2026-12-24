@@ -22,14 +22,14 @@ Auto mode rules and the sandbox are only read from user (or managed) settings, n
     "failIfUnavailable": true,
     "network": {
       "allowLocalBinding": true,
-      "allowedDomains": ["artifacts.rnd.mendix.com", "api.osv.dev", "localhost", "127.0.0.1"]
+      "allowedDomains": ["artifacts.rnd.mendix.com", "api.osv.dev", "registry.npmjs.org", "localhost", "127.0.0.1"]
     },
-    "excludedCommands": ["tools/acceptance *", "npx playwright *", "node tests/acceptance/*"]
+    "excludedCommands": ["tools/acceptance *", "npx playwright *", "node tests/verify/*"]
   }
 }
 ```
 
-Why `allowLocalBinding`: the agent must run the app and walk the changed flow in a browser (skill `verify`). Without it the sandbox blocks localhost, the agent cannot verify, and defects ship (seen in the proof pilot: an export that failed with HTTP 560 went out unverified). It opens every localhost port to sandboxed commands, so keep the Mendix admin port bound to localhost and never run unauthenticated local services with production data. Add other hosts your build needs (for example your package registry or MxBuild download host) to `allowedDomains`; avoid broad hosts such as `github.com`. Why `excludedCommands`: Chromium cannot register its Mach services inside the macOS sandbox (`bootstrap_check_in ... Permission denied`), and `allowMachLookup` does not help (tested). So only the browser-test commands run outside the sandbox: `tools/acceptance`, `npx playwright` and `node tests/acceptance/<file>`. An exclusion only applies when the whole Bash call is that one command, so run them on their own, never chained with `&&`, `;` or redirections (tested: a chained call stays sandboxed and the browser fails).
+Why `allowLocalBinding`: the agent must run the app and walk the changed flow in a browser (skill `verify`). Without it the sandbox blocks localhost, the agent cannot verify, and defects ship (seen in the proof pilot: an export that failed with HTTP 560 went out unverified). It opens every localhost port to sandboxed commands, so keep the Mendix admin port bound to localhost and never run unauthenticated local services with production data. `registry.npmjs.org` lets the agent install Playwright (`npm install --save-dev playwright`, then `npx playwright install chromium`, which runs outside the sandbox). Add other hosts your build needs (for example a private registry or the MxBuild download host) to `allowedDomains`; avoid broad hosts such as `github.com`. Why `excludedCommands`: Chromium cannot register its Mach services inside the macOS sandbox (`bootstrap_check_in ... Permission denied`), and `allowMachLookup` does not help (tested). So only the browser-test commands run outside the sandbox: `tools/acceptance`, `npx playwright` and `node tests/verify/<file>` (the agent's own browser checks; `tests/acceptance/` is protected from agent edits). An exclusion only applies when the whole Bash call is that one command, so run them on their own, never chained with `&&`, `;` or redirections (tested: a chained call stays sandboxed and the browser fails).
 
 Check after installing:
 1. Open a new session in the project root and run `/permissions`: the repo's deny rules must be listed.

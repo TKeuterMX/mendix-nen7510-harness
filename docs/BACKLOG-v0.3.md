@@ -2,6 +2,8 @@
 
 Done in v0.2.1 (tuned on spec S1 after the pilot): sandbox allows localhost and excludes only browser-test commands (tested), no-feature-drop and not-verified rules in AGENTS.md, 9-digit test BSNs, page URLs without `p/`, break-the-glass helpers covered, actionable NEN020 message, NEN032 default admin password (warning), acceptance example for MxAdmin.
 
+Done in v0.2.2 (pilot 2): browser checks of the agent live in the writable `tests/verify/` (excluded from the sandbox as `node tests/verify/*`), `tests/acceptance/` stays protected; `registry.npmjs.org` allowed so Playwright can be installed.
+
 Open:
 
 - NEN009/NEN020: export via a nanoflow that calls a logging microflow is flagged; decide whether a server-side logged export through a nanoflow trigger is acceptable or must be a microflow.

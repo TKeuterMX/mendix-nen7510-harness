@@ -10,7 +10,7 @@ Checks prove the model is consistent; this walk proves the feature works and the
    - Page URLs: set a page's URL without the `p/` prefix (`patient/{Patient/Id}`); Mendix serves it at `/p/patient/...`. A URL value starting with `p/` ends up at `/p/p/...`.
 2. Build and run with the official CLI (`mendix skills show mendix-app-run`: `mendix app build`, `mendix app run`). Use a free port; note the URL.
 3. Seed synthetic data (skill `test-data`): at least one patient with, one without and one with an ended treatment relationship.
-   - Browser checks: put them in `tests/acceptance/<name>.js` (or run `tools/acceptance`) and start them as a Bash call of exactly `node tests/acceptance/<name>.js`, nothing chained before or after. Only that form runs outside the sandbox, where the browser can start.
+   - Browser checks: write your own walk as `tests/verify/<name>.js` (Playwright; if `require('playwright')` fails, run `npm install --save-dev playwright` and `npx playwright install chromium`) and start it as a Bash call of exactly `node tests/verify/<name>.js`, nothing chained before or after. Only that form runs outside the sandbox, where the browser can start. `tests/acceptance/` holds the protected acceptance tests: run them with `tools/acceptance`, never edit them.
 4. For each role the change touches, sign in as a synthetic user of that role and walk the changed flow. Check:
    - what the role may see and do, it can;
    - a patient without a relationship is not visible, also not via search or a direct URL;
