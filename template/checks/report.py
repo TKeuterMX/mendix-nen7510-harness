@@ -8,7 +8,8 @@ incomplete.txt (one "source|reason" line per part that could not run). From <app
   exceptions.tsv         accepted findings (docs/CONTRACTS.md): reported with excepted: true, they do not fail the run.
                          An expired row is an EXC001 error, a row with an empty field an EXC002 error; neither excepts.
   dossier-entities.txt   must equal the set of [NEN7513]-tagged entities the rule run printed ("#dossier|..."):
-                         every difference is an NEN013 error.
+                         every difference is an NEN013 error. A line "<Entity> identity" marks the patient identity
+                         entity; that set must equal the [PATIENT-IDENTITY]-marked entities ("#identity|...").
 Prints one line per finding: CODE severity Location: message (control X). Notes and info are left out.
 Exit 0 = no error (excepted ones do not count), 1 = at least one error finding, 2 = a part is missing or unreadable,
 or a part could not run (incomplete.txt): then the summary says INCOMPLETE, never "0 errors", because the findings
@@ -48,7 +49,7 @@ def load_appcheck(path, own_modules):
 
 
 def load_nen(path):
-    out, modules, dossier = [], set(), None
+    out, modules, dossier, identity = [], set(), None, None
     seen = set()
     for raw in open(path, encoding="utf-8"):
         raw = raw.strip()
@@ -62,13 +63,16 @@ def load_nen(path):
         if raw.startswith("#dossier|"):
             dossier = set(raw.split("|", 1)[1].split()) | (dossier or set())
             continue
+        if raw.startswith("#identity|"):
+            identity = set(raw.split("|", 1)[1].split()) | (identity or set())
+            continue
         parts = raw.split("|")
         if len(parts) != 5 or raw in seen:
             continue
         seen.add(raw)
         code, sev, loc, msg, control = parts
         out.append(finding(code, sev, loc, msg, control, "nen"))
-    return out, modules, dossier
+    return out, modules, dossier, identity
 
 
 def read_lines(path):
@@ -80,8 +84,9 @@ def read_lines(path):
     return rows
 
 
-def dossier_findings(root, tagged):
-    """NEN013 (b): the tagged set must equal checks/dossier-entities.txt."""
+def dossier_findings(root, tagged, identity=None):
+    """NEN013 (b): the tagged set must equal checks/dossier-entities.txt, and the [PATIENT-IDENTITY]-marked set the
+    lines with a second word "identity" (NEN033 skips those entities, so only a person may mark one)."""
     if tagged is None:
         return []
     path = os.path.join(root, "checks", "dossier-entities.txt")
@@ -91,8 +96,18 @@ def dossier_findings(root, tagged):
             return []
         return [finding("NEN013", "error", rel, "missing: list the %d [NEN7513]-tagged entities in it (%s)"
                         % (len(tagged), ", ".join(sorted(tagged))), "5.12/NEN 7513", "nen")]
-    listed = {s.strip() for _, s in read_lines(path)}
+    rows = [s.split() for _, s in read_lines(path)]
+    listed = {r[0] for r in rows}
     out = []
+    if identity is not None:
+        listed_id = {r[0] for r in rows if len(r) > 1 and r[1].lower() == "identity"}
+        for e in sorted(identity - listed_id):
+            out.append(finding("NEN013", "error", e, "marked [PATIENT-IDENTITY] but not listed as \"%s identity\" in %s: "
+                               "a person decides by PR (identity entities may be read under an XPath, NEN033)" % (e, rel),
+                               "5.12/NEN 7513", "nen"))
+        for e in sorted(listed_id - identity):
+            out.append(finding("NEN013", "error", e, "listed as identity in %s but not marked [PATIENT-IDENTITY]: put the "
+                               "marker back, or change the list by PR" % rel, "5.12/NEN 7513", "nen"))
     for e in sorted(tagged - listed):
         out.append(finding("NEN013", "error", e, "tagged [NEN7513] but not listed in %s: add it by PR" % rel,
                            "5.12/NEN 7513", "nen"))
@@ -189,7 +204,7 @@ def main(argv):
     root, mode = opt("--root", os.path.dirname(work)), opt("--mode", "full")
     today = datetime.date.today()
     try:
-        nen, modules, tagged = load_nen(os.path.join(work, "nen.txt"))
+        nen, modules, tagged, identity = load_nen(os.path.join(work, "nen.txt"))
         log, app = load_appcheck(os.path.join(work, "appcheck.sarif"), modules)
         bsn = json.load(open(os.path.join(work, "bsn.json"), encoding="utf-8"))
         extra = []
@@ -212,7 +227,7 @@ def main(argv):
     for b in bsn:
         b["loc"] = "%s:%d" % (b["file"], b["line"])
         b["source"] = "bsn"
-    nen = nen + dossier_findings(root, tagged)
+    nen = nen + dossier_findings(root, tagged, identity)
     order = {"error": 0, "warning": 1}
     for x in extra:
         x["loc"] = x.get("target") or "%s:%d" % (x["file"], x["line"])

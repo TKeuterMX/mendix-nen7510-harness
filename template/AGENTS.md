@@ -11,9 +11,9 @@ This app processes health data and falls under NEN 7510. The team's choices (AI 
 
 ## Rules, and why
 - Keep patient data out of prompts, context, files and commits. Use the `test-data` skill for synthetic patients. Real data in a prompt leaves the organisation (5.34, 8.12), and real data in test breaks 8.33.
-- Give every persistent entity access rules, and give entities with patient data row-level XPath scoping on the treatment relationship (skill `access-model-zorg`). The client API can fetch every object a role may read, whatever the pages show (8.3).
+- Give every persistent entity least-privilege access rules, with one exception: dossier content entities get no access rule for any user role. The patient identity entity gets row-level XPath scoping on the treatment relationship (skill `access-model-zorg`). The client API can fetch every object a role may read by its id, whatever the pages show and whatever the XPath, without any logging (8.3).
 - Keep strict mode on. Without it the client can reach objects outside your pages.
-- Let users reach dossier data only through microflows that write an inzage event (skill `inzage-logging`). NEN 7513 requires a record of who viewed which patient, and direct read access bypasses it.
+- Let users reach dossier content only as non-persistent copies built by a `[DOSSIER-VIEW]` microflow that writes an inzage event (skill `inzage-logging`). NEN 7513 requires a record of who viewed which patient, and direct read access bypasses it.
 - Emergency access goes through the `break-the-glass` skill: a reason, a time limit and a log entry, reviewed afterwards.
 - Sign-in goes through the identity provider with SSO, roles follow from it, and accounts end when the person leaves (skill `user-lifecycle`). Slow or awkward security in clinical flows breeds shared accounts and workarounds, so keep it fast.
 - Flows that care depends on get a fallback and every release a rollback plan (skill `continuity`): when the app is down, care must go on.

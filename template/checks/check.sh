@@ -17,7 +17,8 @@
 # --sarif writes one SARIF 2.1.0 file: the app check runs plus a run "nen7510-harness" with the NEN and BSN findings.
 # --json writes the machine-readable result of docs/CONTRACTS.md (findings, exceptions, timing).
 # checks/exceptions.tsv excepts accepted findings (reported, not failing; EXC001 expired, EXC002 incomplete row).
-# checks/dossier-entities.txt must list exactly the [NEN7513]-tagged entities (else NEN013).
+# checks/dossier-entities.txt must list exactly the [NEN7513]-tagged entities, and mark exactly the [PATIENT-IDENTITY]
+# ones with "identity" (else NEN013).
 # A baseline checks/app-check-baseline.json (mendix app check --write-baseline) hides findings accepted before.
 # Exit 0 = no error findings, 1 = error findings, 2 = tool error (CLI missing, app unreadable or locked, a rule broke);
 # on exit 2 the summary reads "summary: INCOMPLETE - <part> could not run (<reason>)", never a bare error count.
@@ -90,6 +91,7 @@ run_rules() { # $1 = output file, rest = rule files
     cat "$rules_dir/_lib.scm" "$@"
     echo '(show (string-append "#modules|" (string-join (map nen-str (nen-module-names)) " ")))'
     echo '(show (string-append "#dossier|" (string-join (map nen-str (nen-dossier-names)) " ")))'
+    echo '(show (string-append "#identity|" (string-join (map nen-str (nen-identity-names)) " ")))'
     echo "(for-each show (append$calls))"
     echo '"nen-rules-done"'
   } >"$script"
@@ -98,12 +100,12 @@ run_rules() { # $1 = output file, rest = rule files
 rule_files=$(ls "$rules_dir"/NEN*.scm)
 # shellcheck disable=SC2086
 if run_rules "$work/all.out" $rule_files && grep -q '"nen-rules-done"' "$work/all.out"; then
-  grep -E '^"(NEN|#modules|#dossier)' "$work/all.out" >"$work/nen.txt"
+  grep -E '^"(NEN|#modules|#dossier|#identity)' "$work/all.out" >"$work/nen.txt"
 else
   : >"$work/nen.txt"; failed_rules=""; first_err=""
   for f in $rule_files; do
     if run_rules "$work/one.out" "$f" && grep -q '"nen-rules-done"' "$work/one.out"; then
-      grep -E '^"(NEN|#modules|#dossier)' "$work/one.out" | sort -u >>"$work/nen.txt"
+      grep -E '^"(NEN|#modules|#dossier|#identity)' "$work/one.out" | sort -u >>"$work/nen.txt"
     else
       echo "check.sh: rule $(basename "$f") failed:" >&2; head -5 "$work/one.out.err" "$work/one.out" >&2
       failed_rules="$failed_rules $(basename "$f" .scm)"

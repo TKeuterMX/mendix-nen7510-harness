@@ -1,7 +1,11 @@
 ;; NEN002 error - control 8.3
 ;; A [NEN7513] dossier entity where a module role has a read rule without an XPath constraint. Rules add up, so that
 ;; one rule shows every patient record to every user of the role, even when another rule of the same role does
-;; constrain it. Dossier data is shown only on a treatment relation (XPath), or through a logged microflow.
+;; constrain it. The identity entity is read only on a treatment relation (XPath); dossier content may not be read by a
+;; user role at all, not even under an XPath (NEN033).
+;; Non-persistent entities are skipped: they have no database rows a client could retrieve (an XPath rule is not even
+;; possible); a logged microflow creates them. Seen in the proof: a dossier view entity was flagged and the agent
+;; broke working pages trying to satisfy the rule.
 ;; CLI: (part entity 'accessRules); a rule reads when defaultMemberAccessRights or a member access is not None
 ;; (nen-rule-reads? in _lib.scm).
 (define (nen002)
@@ -18,4 +22,4 @@
                                "8.3"))
             '()))
       (part e 'accessRules '())))
-   (nen-filter nen-dossier? (nen-app-entities))))
+   (nen-filter (lambda (e) (and (nen-dossier? e) (nen-persistent? e))) (nen-app-entities))))

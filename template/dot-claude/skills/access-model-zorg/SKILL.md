@@ -1,6 +1,6 @@
 ---
 name: access-model-zorg
-description: Design or change who may see patient data in this Mendix app - treatment relationship, roles, entity access rules with XPath, strict mode, microflow entity access. Use before creating or changing any entity with patient data, a user role, an access rule or a microflow that reads patient data.
+description: Design or change who may see patient data in this Mendix app - treatment relationship, roles, identity vs dossier content entities, entity access rules with XPath, strict mode, microflow entity access. Use before creating or changing any entity with patient data, a user role, an access rule or a microflow that reads patient data.
 ---
 # Access model for healthcare (NEN 7510 8.3, 8.27)
 
@@ -10,13 +10,23 @@ A care professional sees a patient's data only while they have an active treatme
 Who has a right to which data in care practice is a decision of the care organisation, not of the developer. It lives in `docs/autorisatiemodel.md` (multidisciplinary teams, replacement, on-call, referrals, representatives, minors, admin staff, shared treatment, emergency access, other organisations). Read it before you design roles. When a situation the spec needs is empty there, do not invent the rule: write it as an open question for the product owner. The technical role matrix (spec section 3) follows that model; a technically consistent model can still grant the wrong people access.
 
 ## Domain model (adapt names, keep the shape)
-- `Patient` (documentation contains `[NEN7513]`), and every entity that holds dossier content (`Notitie`, `Meting`, `Verwijzing` ...) linked to `Patient`, each marked `[NEN7513]`.
+- `Patient`: the **identity entity**, only name, BSN, date of birth and the relations. Documentation `[NEN7513] [PATIENT-IDENTITY]`.
+- Every entity with dossier **content** (`Notitie`, `Meting`, `Uitslag`, `Verwijzing` ...) linked to `Patient`, marked `[NEN7513]` only. Put no content attribute on the identity entity (NEN033 checks the names).
+- One non-persistent view entity per content entity a page shows (`NotitieWeergave`), marked `[NEN7513]` (skill `inzage-logging`).
 - `Zorgverlener` linked 1-1 to `Administration.Account` (or your IdP user entity).
 - `Behandelrelatie`: `Patient` *-1, `Zorgverlener` *-1, `Start`, `Einde` (optional). Decide "active" in the XPath on the dates, not with a stored `Actief` flag: a flag updated by a nightly job keeps access open for up to a day after the end date (found in testing).
 - `Noodtoegang` (skill `break-the-glass`).
 
 ## Access rules
-Rules add up: one read rule without XPath shows every row, whatever the other rules say. So each role gets exactly one read rule on a `[NEN7513]` entity, with this XPath (shown for `Patient`; for dossier entities prefix the path to `Patient`):
+Two kinds of `[NEN7513]` entity, two kinds of rule. Choose per entity, explicitly, and write the choice in the role matrix:
+
+| Entity | User roles get | Why |
+|---|---|---|
+| Identity (`[PATIENT-IDENTITY]`, decided by a person in `checks/dossier-entities.txt`) | one read rule with the treatment-relation XPath below | lists and search need it; the proof judged an identity-only read acceptable |
+| Content (everything else that is persistent) | **no access rule at all** (NEN033); pages read copies via a `[DOSSIER-VIEW]` microflow | strict mode refuses client XPath retrieves but not reads by guid: with any read rule, even an XPath one, the user reads the rows from the browser console (`mx.data.get`) and no inzage event is written (proof data-API test, December 2026) |
+| Non-persistent view entity | read-only, no XPath needed | no rows to read by id; filled only by the logging microflow |
+
+Rules add up: one read rule without XPath shows every row, whatever the other rules say. So each role gets exactly one read rule on the identity entity, with this XPath:
 
 ```
 [Zorg.Behandelrelatie_Patient/Zorg.Behandelrelatie[Start <= '[%CurrentDateTime%]' and (Einde = empty or Einde > '[%CurrentDateTime%]')]
@@ -27,16 +37,17 @@ or
    /Zorg.Noodtoegang_Account = '[%CurrentUser%]']
 ```
 
-- Grant write only on the members a role edits; create and delete only to roles that need them.
+- The data-source microflow re-reads the patient with entity access, so this same XPath decides access to the content too (skill `inzage-logging`). An XPath read rule on a content entity is not enough: it limits which rows, not whether the read is logged.
+- Content is written through a callable save microflow (entity access on, re-reads the patient) that calls a non-callable sub-microflow; no user role gets write or create on a content entity. On the identity entity, grant write only on the members a role edits; create and delete only to roles that need them.
 - No role reads `Behandelrelatie` or `Noodtoegang` of others, except a privacy-officer role for review.
 - Index every attribute and association used in these XPaths (single-attribute index per attribute: `Start`, `Einde`, `VerlooptOp`).
 - Write the grants with the official CLI's security skill: `mendix skills show mendix-security` (`grant!`, `set-entity-access!`, `entity-access-view`). Read `entity-access-view` back after each change.
 
 ## App security
 - Security level Production, strict mode on, demo users off, anonymous access off (unless `keuzes.md` says yes, and then the anonymous role reads no `[NEN7513]` entity).
-- Every microflow that a user role may run keeps `applyEntityAccess` on. A microflow without it runs as system and reads past the rules; if one is truly needed (a nightly job), give it no user role.
+- Every microflow that a user role may run keeps `applyEntityAccess` on. A microflow without it runs as system and reads past the rules; if one is truly needed (a nightly job, the copy step of a `[DOSSIER-VIEW]` flow), give it no user role.
 
 ## Done when
-- `checks/check.sh` passes (NEN001–NEN004, NEN012 cover this skill).
-- The acceptance tests prove a professional without a relationship sees nothing, and one with an ended relationship sees nothing after the end date.
+- `checks/check.sh` passes (NEN001–NEN004, NEN012, NEN015 and NEN033 cover this skill).
+- The acceptance tests prove a professional without a relationship sees nothing, and one with an ended relationship sees nothing after the end date; reading an own patient's content by guid from the console is refused.
 - Every situation in `docs/autorisatiemodel.md` that applies to this app maps to a role or rule, and has a test.

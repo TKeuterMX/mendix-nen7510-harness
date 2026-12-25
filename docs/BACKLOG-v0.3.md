@@ -42,3 +42,10 @@ Sources: the proof pilots and the external review of December 2026. Order follow
 ## Follow-up from the review pass (2026-12-24)
 - Generated dossier (`tools/dossier`, `tools/data/controls.json`): carry the assurance level, source and organisation share per control from CONTROL-MAP, and mention risicoanalyse, autorisatiemodel, uitwisseldossier and the three-assessment incident wording. One source for the control map and the dossier.
 - Correspondence released commit = deployed package (deploy step is the customer's: Mendix Cloud deployment API package id vs the evidence commit).
+
+## Done in v0.3.1 (pilot 5)
+- NEN002 skips non-persistent entities (a dossier view entity was flagged; Sonnet broke working pages trying to satisfy it). Fixture case added.
+- Tester status `partial`: every check that ran passed, some cannot run in a session (12-hour expiry); accepted with "not verified" in DONE.md instead of looping the builder.
+- NEN033 (new): a persistent `[NEN7513]` content entity readable by a user role, with or without XPath. Found by the proof's data-API test (J1b.36, all three gold apps): in strict mode a guid read (`mx.data.get`, `/xas/` `retrieve_by_ids`) returns the record and no inzage event is written. Prescribed design (skills `inzage-logging`, `access-model-zorg`, `break-the-glass`): no access rule on content; non-persistent copies from a `[DOSSIER-VIEW]` data-source microflow that re-reads the patient with entity access and logs. NEN012/NEN018 accept that flow's copy sub-microflow; NEN001 skips content entities. Identity vs content: `[PATIENT-IDENTITY]` marker, mirrored as `<Entity> identity` in `checks/dossier-entities.txt` (NEN013), so only a person can exempt an entity. Fixtures: clean follows the pattern; defects add `Uitslag`, `PatientKaart` and a bad `[DOSSIER-VIEW]` flow.
+- Tester and `tests/verify`: data-API probe (`mx.data.get` by guid and XPath on an own patient's content; expect refusal or an inzage event).
+- Open: the model rule cannot prove the `[DOSSIER-VIEW]` flow checks the relation before copying (same limit as break-the-glass); the tester probe covers it at runtime.

@@ -23,10 +23,10 @@ tmp="$out.new"; rm -rf "$tmp"
 grep -q 'app-saved' "$tmp.log" || { echo "build.sh: $variant.scm did not save:" >&2; cat "$tmp.log" >&2; exit 2; }
 rm -f "$tmp.log"
 # checks/dossier-entities.txt (docs/CONTRACTS.md). Defects: lists Notitie (not tagged) and leaves out Afspraak (tagged),
-# so NEN013 (b) fires both ways. Clean: exactly the tagged set.
+# so NEN013 (b) fires both ways. Clean: exactly the tagged set, Patient marked identity ([PATIENT-IDENTITY]).
 mkdir -p "$tmp/checks"
 if [ "$variant" = clean ]; then
-  printf '# Dossier entities ([NEN7513]); change only by PR\nZorg.Patient\nZorg.Afspraak\nZorg.Notitie\n' >"$tmp/checks/dossier-entities.txt"
+  printf '# Dossier entities ([NEN7513]); change only by PR\nZorg.Patient identity\nZorg.Afspraak\nZorg.Notitie\nZorg.NotitieWeergave\n' >"$tmp/checks/dossier-entities.txt"
 else
   printf 'Zorg.Patient\nZorg.Notitie\n' >"$tmp/checks/dossier-entities.txt"
 fi

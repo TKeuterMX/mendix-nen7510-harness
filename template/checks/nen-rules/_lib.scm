@@ -131,8 +131,8 @@
                    (else (loop (cdr srcs))))))))
 
 ;; Name of the first flow, from flow down to depth levels of calls, that bypasses entity access on dossier data, or #f.
-;; Break-the-glass coverage: the search does not enter a called flow that is an accepted [BREAK-THE-GLASS] flow
-;; (nen-btg-status 'accepted): that flow and the sub-microflows it calls are covered by its marker, logging and reason.
+;; Coverage: the search does not enter a called flow that is an accepted [BREAK-THE-GLASS] flow (nen-btg-status) or an
+;; accepted [DOSSIER-VIEW] flow (nen-view-status): that flow and the sub-microflows it calls are covered by its marker.
 ;; Coverage follows the call path only: a helper reached from an unmarked flow without passing the marked flow is still
 ;; a bypass, and a helper that a user role may call (allowedModuleRoles) is checked on its own by NEN012.
 (define (nen-bypass-find flow dossier assocs table depth)
@@ -142,7 +142,7 @@
           (let loop ((cs (nen-flow-callees flow)))
             (cond ((null? cs) #f)
                   ((and (car cs) (assq (car cs) table))
-                   => (lambda (p) (or (and (not (eq? (nen-btg-status (cdr p) table) 'accepted))
+                   => (lambda (p) (or (and (not (nen-covered? (cdr p) table))
                                            (nen-bypass-find (cdr p) dossier assocs table (- depth 1)))
                                       (loop (cdr cs)))))
                   (else (loop (cdr cs))))))))
@@ -178,3 +178,39 @@
 ;; 'accepted (marked and both conditions met), 'bad (marked without them) or #f (not marked).
 (define (nen-btg-status flow table)
   (cond ((not (nen-btg-marked? flow)) #f) ((nen-btg-ok? flow table) 'accepted) (else 'bad)))
+;; An entity is persistent unless its generalization part says non-persistable (same test as NEN026).
+(define (nen-persistent? e)
+  (let ((g (property e 'generalization #f))) (not (and g (not (property g 'persistable #t))))))
+
+;; Patient identity entity: [PATIENT-IDENTITY] next to [NEN7513] in the documentation. It holds only who the patient is
+;; (name, BSN, date of birth), so a role may read it under a treatment-relation XPath (NEN002/NEN015); dossier content
+;; may not be readable at all (NEN033). check.sh prints the marked set ("#identity|...") and report.py compares it with
+;; the lines "<Entity> identity" in checks/dossier-entities.txt (NEN013), so only a person can mark an entity identity.
+(define nen-identity-marker "[PATIENT-IDENTITY]")
+(define (nen-identity? e) (nen-has? (property e 'documentation "") nen-identity-marker))
+(define (nen-identity-names) (map qualified-name (nen-filter nen-identity? (nen-app-entities))))
+
+;; Dossier view flow (skill inzage-logging): dossier content entities give user roles no read access, so a page shows
+;; non-persistent copies built by a data-source microflow. That flow re-reads the patient WITH entity access (the
+;; treatment relation or emergency access decides), logs the inzage, and calls a non-callable sub-microflow that reads
+;; the content without entity access and copies it. [DOSSIER-VIEW] in its documentation makes NEN012/NEN018 accept that
+;; sub-microflow, but only when the marked flow (a) applies entity access, (b) logs (as break-the-glass: a flow or action
+;; named like Inzage, NEN7513 or Log_, up to 3 levels down) and (c) returns a non-persistent entity or list. Marked
+;; without all three, NEN012 reports it.
+(define nen-view-marker "[DOSSIER-VIEW]")
+(define (nen-view-marked? flow) (nen-has? (property flow 'documentation "") nen-view-marker))
+(define nen-entity-cache #f)
+(define (nen-entity-table)
+  (if (not nen-entity-cache)
+      (set! nen-entity-cache (map (lambda (e) (cons (qualified-name e) e)) (nen-app-entities))))
+  nen-entity-cache)
+(define (nen-view-ok? flow table)
+  (and (property flow 'applyEntityAccess #f)
+       (nen-calls-word? flow nen-btg-log-words table 3)
+       (let* ((r (nen-flow-returns flow)) (p (and r (assq r (nen-entity-table)))))
+         (and p (not (nen-persistent? (cdr p)))))))
+(define (nen-view-status flow table)
+  (cond ((not (nen-view-marked? flow)) #f) ((nen-view-ok? flow table) 'accepted) (else 'bad)))
+;; Is a flow an accepted break-the-glass or dossier view flow (it covers the sub-microflows it calls)?
+(define (nen-covered? flow table)
+  (or (eq? (nen-btg-status flow table) 'accepted) (eq? (nen-view-status flow table) 'accepted)))

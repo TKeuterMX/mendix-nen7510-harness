@@ -40,6 +40,9 @@ NEN015	Zorg.Patient	Privacy officer reads all records for log review (role Zorg.
 ## `checks/dossier-entities.txt`
 One qualified entity name per line (`Zorg.Patient`). Must equal the set of entities whose documentation contains `[NEN7513]`:
 an entity tagged but not listed, or listed but not tagged, is an `NEN013` error. So removing a tag cannot silently switch rules off.
+A line may carry a second word `identity` (`Zorg.Patient identity`): that entity is the patient identity entity. The set of such lines must equal the entities whose documentation contains `[PATIENT-IDENTITY]` (check.sh prints them as `#identity|...`); each difference is an `NEN013` error. NEN033 skips identity entities (they may be read under a treatment-relation XPath) and reports every other persistent dossier entity that a user role can read, so only a person can exempt one.
+
+Model markers in documentation: `[NEN7513]` (dossier entity), `[PATIENT-IDENTITY]` (identity entity, see above), `[BREAK-THE-GLASS]` (emergency-access microflow, NEN012/NEN027), `[DOSSIER-VIEW]` (data-source microflow that applies entity access, logs the inzage and returns a non-persistent entity; NEN012/NEN018 accept the sub-microflows it calls).
 
 ## `check.sh --json <file>`
 ```json
@@ -91,9 +94,9 @@ One table row per finding only a person may decide: `| rule | location | proposa
 First two lines, then a table `requirement | role | check | result | evidence` (result PASS, FAIL or NOT RUN):
 ```
 model-sig: <tools/model-sig: 16 hex, sha of *.mpr and mprcontents/>
-status: passed | failed | blocked
+status: passed | partial | failed | blocked
 ```
-The tester ends its reply with `tester-report-sha256: <sha256 of report.md>`. The Stop hook accepts the report when model-sig equals the current model, status is passed (or blocked with "not verified" in `DONE.md`), and that sha256 of the current file appears in the tool result of an Agent call with `subagent_type` tester in this session's transcript (`stop-lib.py tester`). The builder can write the file but cannot forge the tester's tool result. `.nen7510-cache/verify-run.json` (mode 600, gitignored) holds the running app of `tools/acceptance --serve`: url, pid, admin port and password, users, `passwords_file` (outside the repo).
+The tester ends its reply with `tester-report-sha256: <sha256 of report.md>`. The Stop hook accepts the report when model-sig equals the current model, status is passed (or partial or blocked, with "not verified" in `DONE.md`; partial = every check that ran passed, some could not run in a test session), and that sha256 of the current file appears in the tool result of an Agent call with `subagent_type` tester in this session's transcript (`stop-lib.py tester`). The builder can write the file but cannot forge the tester's tool result. `.nen7510-cache/verify-run.json` (mode 600, gitignored) holds the running app of `tools/acceptance --serve`: url, pid, admin port and password, users, `passwords_file` (outside the repo).
 
 ## Agent sessions (`docs/agent-sessions/YYYY-MM-DD_<id8>.json`, SessionEnd hook)
 Keys: `session_id, tool, started, ended, models, turns, tool_counts, files_touched, denials, stop_hook_returns, git_head_end, end_reason`. Metadata only, never prompt or code content. `tools/evidence` puts the sessions since the previous tag under `agent-sessions/` in `evidence.zip`; `tools/audit sessions` lists them.

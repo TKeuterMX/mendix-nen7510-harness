@@ -203,6 +203,31 @@
      (3 end)))
 (set-documentation! 'Zorg.ACT_Noodtoegang_MetHelper "Noodtoegang met helper. [BREAK-THE-GLASS]")
 (allow! 'Zorg.ACT_Noodtoegang_MetHelper 'Zorg.Zorgverlener)
+;; NEN033: dossier content readable under a correct treatment-relation-style XPath ([%CurrentUser%], so NEN002/NEN015
+;; stay silent): the client still reads it by id without an inzage event. And an entity marked [PATIENT-IDENTITY] that
+;; holds content (Diagnose). Both are left out of checks/dossier-entities.txt, so NEN013 (b) fires on them as well.
+(add-domain! '(domain Zorg
+  (entities (Uitslag (attributes (Waarde String 50)))
+            (PatientKaart (attributes (Naam String 200) (Diagnose String 500))))))
+(set-documentation! 'Zorg.Uitslag "Labuitslag. [NEN7513]")
+(set-documentation! 'Zorg.PatientKaart "Identiteit plus diagnose. [NEN7513] [PATIENT-IDENTITY]")
+(grant! 'Zorg.Uitslag 'Zorg.Zorgverlener 'read-only '(xpath "[System.owner = '[%CurrentUser%]']"))
+(grant! 'Zorg.PatientKaart 'Zorg.Zorgverlener 'read-only '(xpath "[System.owner = '[%CurrentUser%]']"))
+;; NEN012: a [DOSSIER-VIEW] marker on a flow that does not apply entity access, logs nothing and returns a persistent
+;; entity: the marker alone must not cover its sub-microflow ("dossier-view marker, but ...").
+(create-microflow! 'Zorg
+  '(microflow SUB_Uitslag_Alle
+     (returns (list Zorg.Uitslag))
+     (1 retrieve Alle (from Zorg.Uitslag))
+     (2 end "$Alle")))
+(create-microflow! 'Zorg
+  '(microflow DS_Uitslag_ZonderLog
+     (returns (list Zorg.Uitslag))
+     (1 call Zorg.SUB_Uitslag_Alle (result Alle))
+     (2 end "$Alle")))
+(set-documentation! 'Zorg.DS_Uitslag_ZonderLog "Uitslagen. [DOSSIER-VIEW]")
+(transform! 'Zorg.DS_Uitslag_ZonderLog (lambda (root) (with root 'applyEntityAccess #t)))
+(allow! 'Zorg.DS_Uitslag_ZonderLog 'Zorg.Zorgverlener)
 ;; NEN032: the admin account keeps the default name MxAdmin and password "1" from the blank app, and no after-startup
 ;; microflow handles it (the defects app has no after-startup microflow).
 ;; NEN031: SHA256 password hashing and the strict page URL check off.

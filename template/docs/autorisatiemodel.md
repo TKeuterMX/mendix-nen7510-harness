@@ -25,6 +25,8 @@ Beschrijf voor elke situatie wie toegang krijgt, tot welke gegevens, hoe lang, e
 | Toezicht en controle (privacy officer, auditor) | | | | | |
 
 ## Afleiding naar de techniek
+De app scheidt twee soorten patiëntgegevens. De **identiteitsentiteit** (naam, BSN, geboortedatum; `[PATIENT-IDENTITY]`) mag een rol lezen met een XPath op de behandelrelatie of noodtoegang. **Dossierinhoud** (notities, uitslagen, afspraken, metingen) is voor geen enkele gebruikersrol leesbaar: schermen tonen een niet-persistente kopie die een microflow maakt na controle van de behandelrelatie, en die microflow schrijft de inzage in de NEN 7513-log. Een leesregel met XPath is niet genoeg: de proeftest op de data-API (december 2026) liet zien dat een gebruiker in strict mode zulke records per object-id uit de browserconsole kan lezen, zonder inzagelog. Welke entiteit identiteit is, beslist een mens (`checks/dossier-entities.txt`, regel `<Entiteit> identity`). Vul in de kolom "Afgedwongen door" per situatie de XPath op de identiteitsentiteit in en de microflows die de inhoud tonen.
+
 | Zakelijke rol | Mendix-gebruikersrol(len) | Module-rollen | Opmerking |
 |---|---|---|---|
 

@@ -68,7 +68,7 @@ $how"
 fi
 case "$rstat" in
   passed) ;;
-  blocked) grep -Eqi "not verified|niet geverifieerd" DONE.md 2>/dev/null || giveup vtries "The tester was blocked: write it in DONE.md as \"not verified\" with the reason" "$(sed -n 1,30p "$rep")" ;;
+  blocked|partial) grep -Eqi "not verified|niet geverifieerd" DONE.md 2>/dev/null || giveup vtries "The tester report says $rstat: list what was not verified in DONE.md (\"not verified\") with the reason" "$(grep -E 'NOT RUN|^status' "$rep" | head -30)" ;;
   *) giveup vtries "The tester report says status '$rstat'. Fix every FAIL, then ask the tester again" "$(grep -E 'FAIL|NOT RUN' "$rep" | head -30)" ;;
 esac
 echo 0 > "$state/vtries"; echo "checks passed; tester report current ($rstat)"

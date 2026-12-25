@@ -8,7 +8,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/.." && pwd)
 check="$repo/template/checks/check.sh"
 rules="NEN001 NEN002 NEN003 NEN004 NEN005 NEN006 NEN007 NEN008 NEN009 NEN010 NEN011 NEN012 NEN013 NEN014 NEN015 NEN016
- NEN017 NEN018 NEN019 NEN020 NEN021 NEN022 NEN024 NEN026 NEN031 NEN032"
+ NEN017 NEN018 NEN019 NEN020 NEN021 NEN022 NEN024 NEN026 NEN031 NEN032 NEN033"
 fail=0
 now() { python3 -c 'import time; print(time.time())'; }
 secs() { python3 -c "print('%.1fs' % ($2 - $1))"; }
@@ -61,7 +61,9 @@ for pat in "NEN010 .*nanoflow data source" "NEN010 .*fail-open" "NEN010 .*logs n
            "NEN013 .*Zorg.Afspraak: tagged" "NEN013 .*Zorg.Notitie: listed" "NEN018 .*REST operation" "NEN018 .*SOAP operation" \
            "NEN012 .*SUB_Noodtoegang_Open: callable" "NEN020 .*Data grid 2" "NEN020 .*export button" "NEN020 .*Log_Uitwisseling" \
            "NEN032 warning ProjectSecurity: administrator account MxAdmin" "NEN022 .*http://" "NEN022 .*literal password" \
-           "NEN031 .*BCrypt" "NEN031 .*strict page URL" "NEN009 .*Patient_Export"; do
+           "NEN031 .*BCrypt" "NEN031 .*strict page URL" "NEN009 .*Patient_Export" \
+           "NEN033 .*Zorg.Uitslag: dossier content readable" "NEN033 .*Zorg.PatientKaart: marked \\[PATIENT-IDENTITY\\] but holds" \
+           "NEN012 .*DS_Uitslag_ZonderLog: dossier-view marker" "NEN013 .*Zorg.PatientKaart: marked \\[PATIENT-IDENTITY\\] but not listed"; do
   if grep -qE "^$pat" "$out/defects-full.txt"; then row "variant: ${pat%% *} ${pat#* .\*}" PASS ""
   else row "variant: ${pat%% *} ${pat#* .\*}" FAIL "not in defects output"; fi
 done

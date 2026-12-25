@@ -8,6 +8,9 @@
 ;; silences the rule by itself. NEN027 lists every marked flow for review. The marker also covers the sub-microflows
 ;; the accepted flow calls (up to 3 levels), such as a SUB_Noodtoegang_Maak helper, but only along that call path and
 ;; only while the helper is not callable by a user role itself: a callable helper is reported here like any other.
+;; Dossier view: a flow marked [DOSSIER-VIEW] that applies entity access, logs the inzage and returns a non-persistent
+;; entity is the prescribed way to show dossier content (skill inzage-logging, NEN033); it covers the sub-microflow
+;; that copies the content without entity access. A marker without all three is an error (nen-view-status in _lib.scm).
 ;; Service entry points (published REST, SOAP and OData microflows) are the same defect reached another way: NEN018.
 ;; CLI: allowedModuleRoles, applyEntityAccess, (descendants flow 'Microflows$DatabaseRetrieveSource /
 ;; 'Microflows$AssociationRetrieveSource); helpers nen-bypass? and nen-bypass-find in _lib.scm.
@@ -17,10 +20,17 @@
         (nen-append-map
          (lambda (mf)
            (let* ((hit (and (pair? (property mf 'allowedModuleRoles '())) (nen-bypass-find mf dossier assocs table 3)))
-                  (btg (and hit (nen-btg-status mf table))))
+                  (btg (and hit (nen-btg-status mf table)))
+                  (view (and hit (nen-view-status mf table))))
              (cond
               ((not hit) '())
-              ((eq? btg 'accepted) '())
+              ((or (eq? btg 'accepted) (eq? view 'accepted)) '())
+              ((eq? view 'bad)
+               (list (nen-finding "NEN012" 'error (qualified-name mf)
+                                  (string-append "dossier-view marker, but the flow does not apply entity access, log the "
+                                                 "inzage (*Inzage*, *NEN7513* or *Log_*) and return a non-persistent entity: "
+                                                 "its sub-microflow reads dossier data without entity access")
+                                  "8.3")))
               ((eq? btg 'bad)
                (list (nen-finding "NEN012" 'error (qualified-name mf)
                                   (string-append "break-the-glass marker without logging/reason: it retrieves dossier data "

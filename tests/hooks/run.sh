@@ -37,6 +37,10 @@ echo again >> mprcontents/sub/a.mxunit
 t "stale report after nested model edit blocks" 2 "$(run)"; reset
 report failed '| F1 | zv | x | FAIL | y |'; tester_says
 t "failed report blocks" 2 "$(run)"; reset
+rm -f DONE.md; report partial '| F5 | zv | 12h expiry | NOT RUN | time |'; tester_says
+t "partial without DONE note blocks" 2 "$(run)"; reset
+echo "F5 not verified: 12h expiry" > DONE.md
+t "partial with DONE note lets stop" 0 "$(run)"; rm -f DONE.md
 report blocked; tester_says
 t "blocked without DONE note blocks" 2 "$(run)"; reset
 echo "Niet geverifieerd: app start niet" > DONE.md

@@ -3,7 +3,7 @@
 A controlled, verifiable development method for AI-assisted Mendix development in Dutch healthcare. It is aligned with **NEN 7510**, takes **NEN 7513** and **NEN 7512** into account, and is supported by automated development controls and audit evidence. Install it into a Mendix app project and you get:
 - **rules the agent follows** (instructions; an agent can still skip them);
 - **local guardrails** (deny rules and hooks). They apply in Claude Code only, and a determined user or creative shell command can get around them;
-- **automated checks on the Mendix model** (27 NEN rules plus scans). They read the model, not runtime behaviour;
+- **automated checks on the Mendix model** (28 NEN rules plus scans). They read the model, not runtime behaviour;
 - **CI checks from a pinned harness version.** A pull request cannot weaken them *if* your platform has branch protection with the check required, CODEOWNERS with real people, and nobody bypasses them as admin. You set that up; the harness cannot;
 - **development evidence** as input for your audit: choices, reviews, check results and release packs. Whether it is enough is up to your organisation and your auditor. Human approvals stay human.
 
@@ -16,7 +16,7 @@ As much as possible is taken off your hands. Where there is a real choice, you m
 **Status:** work in progress (December 2026).
 - **Tooling:** only the official, platform-supported Mendix CLI (`mendix`, 0.9.0-beta). Apps on Mendix 11.12 and later.
 - **Test status:**
-  - 27 model rules (NEN001–NEN032), with one fixture app per defect class.
+  - 28 model rules (NEN001–NEN033), with one fixture app per defect class.
   - 78 tool tests, 11 Stop-hook tests, a real end-to-end acceptance run (6 example specs) and vulnerability/secret-scan tests.
   - All green: `tests/all.sh`.
 
@@ -56,7 +56,7 @@ As much as possible is taken off your hands. Where there is a real choice, you m
 |---|---|---|
 | **Instructions** | Short rules for the agent, each with its reason and control number. Nine skills with building patterns: access model on the treatment relationship, NEN 7513 inzage logging, break-the-glass, synthetic test data, integrations (NEN 7512), intent → spec, verify, continuity, user lifecycle. A separate `tester` agent that runs the app and tests the builder's work from the spec. | `AGENTS.md`, `CLAUDE.md`, `.claude/skills/`, `.claude/agents/tester.md` |
 | **Enforcement** (Claude Code only) | Deny rules and hooks: no secrets, no real BSNs in prompts, commands or files, no force-push, no push to main, no merge, no edits to checks, CI, tools, acceptance tests or recorded choices. A Stop hook sends the agent back while checks fail (only NEN013 classification and exceptions may wait for a person in `docs/open-besluiten.md`) and while no current tester report exists. | `.claude/settings.json`, `.claude/hooks/` |
-| **Checks** | One command, about 6 seconds on a small app. It runs `mendix app check` with security recommendations, 27 NEN rules on the Mendix model, a BSN scan and a secret scan, and writes text, JSON and SARIF. | `checks/check.sh` |
+| **Checks** | One command, about 6 seconds on a small app. It runs `mendix app check` with security recommendations, 28 NEN rules on the Mendix model, a BSN scan and a secret scan, and writes text, JSON and SARIF. | `checks/check.sh` |
 | **CI and review** | The checks run from the *pinned harness version*, so a PR cannot weaken them once branch protection requires the job (you set that up). A fresh agent reviews first, against risk tiers. CODEOWNERS covers the critical paths, and AI-written commits must carry an `Assisted-by` trailer. | `.github/` (or GitLab / Azure DevOps), `REVIEW.md`, `CODEOWNERS` |
 | **Evidence** | Recorded choices and owners. A generated development dossier (5W+H per control, SoA lines). Per-release evidence packs with hashes. Audit queries with repeatable sampling. A quarterly report for management review. | `keuzes.md`, `tools/`, `docs/` |
 | **Policy templates** (Dutch) | Development policy incl. AI, supplier register with AI fields, test-data policy, log review, incident procedure (three separate assessments: security incident, data breach, Cbw), RACI, training record | `beleid/` |
@@ -152,7 +152,7 @@ People own intent, approval, merges and releases. The agent drafts, builds, chec
    A person signs off. The acceptance tests go into `tests/acceptance/`, which the agent may not edit.
 3. **Build.** The agent builds with the official Mendix CLI, following the skills.
 4. **Check.** `checks/check.sh` runs. The Stop hook sends the agent back while it fails, at most three times, then hands over to a person. A finding only a person may decide (does this entity hold patient data, NEN013; an exception) goes into `docs/open-besluiten.md` with a proposal; the agent then stops with "wacht op besluit" in `DONE.md`, and CI blocks the merge until a person records the decision.
-5. **Verify, by someone else.** The builder does not test its own work (four-eyes, 8.25/8.29). The `verify` skill hands the change to the `tester` agent, which works from the spec with a fresh context: it writes synthetic users and seed data in `tests/verify/`, starts a throw-away copy with `tools/acceptance --serve`, walks every role in a browser (a patient without or with an ended treatment relationship must stay invisible, also through search, direct URLs and APIs; opening a record must write an inzage event), stops the app and writes `docs/verify/report.md` with the model signature it tested. The Stop hook does not let the builder finish a model change without a current report from the tester (passed, or blocked and written up as "not verified"); the report must be byte for byte the one the tester returned (its sha256 is in the tester's reply in the session transcript). This is developer verification by a second agent, not independent acceptance: the protected acceptance tests in `tests/acceptance/` and the human release approval stay separate steps. Run the tester in a disposable environment with synthetic data only.
+5. **Verify, by someone else.** The builder does not test its own work (four-eyes, 8.25/8.29). The `verify` skill hands the change to the `tester` agent, which works from the spec with a fresh context: it writes synthetic users and seed data in `tests/verify/`, starts a throw-away copy with `tools/acceptance --serve`, walks every role in a browser (a patient without or with an ended treatment relationship must stay invisible, also through search, direct URLs and APIs; opening a record must write an inzage event), stops the app and writes `docs/verify/report.md` with the model signature it tested. The Stop hook does not let the builder finish a model change without a current report from the tester (passed; or partial or blocked, written up as "not verified"); the report must be byte for byte the one the tester returned (its sha256 is in the tester's reply in the session transcript). This is developer verification by a second agent, not independent acceptance: the protected acceptance tests in `tests/acceptance/` and the human release approval stay separate steps. Run the tester in a disposable environment with synthetic data only.
 6. **Pull request.** Small, one intent per branch. AI commits carry `Assisted-by: <tool> <model>`. The PR template asks for the risk tier and the evidence.
 7. **Review.** The tier follows from the paths touched, not from the author. A fresh agent reviews first against `REVIEW.md` (at most five nits). Then one person reviews, or two for tier *critical*, one of them a CODEOWNER.
 8. **Release.** A person approves and deploys. `tools/evidence <version> --approver … --target … --rollback "…"` writes the release evidence and reports four states: evidence generated, evidence complete for the profile, release criteria met (checks passed, acceptance tests passed on exactly this commit, no expired exceptions, and more per profile in `tools/data/profiles.json`), and independently approved (the approver is not an author of the release). It exits 0 only when the release criteria are met; an incomplete pack is still written for investigation. Follow `docs/releasechecklist.md`.
@@ -171,11 +171,11 @@ People own intent, approval, merges and releases. The agent drafts, builds, chec
 - The NEN rules: read-only Scheme scripts run through `mendix script run`.
 - The BSN scan of every git-tracked text file.
 
-Rules look at the app's own modules, plus the `NEN7513InzageLog` module even when it comes from the Marketplace. Dossier entities are the ones whose documentation contains `[NEN7513]`.
+Rules look at the app's own modules, plus the `NEN7513InzageLog` module even when it comes from the Marketplace. Dossier entities are the ones whose documentation contains `[NEN7513]`; the patient identity entity (name, BSN, date of birth) also carries `[PATIENT-IDENTITY]`, all other persistent dossier entities hold content that no user role may read.
 
 | Rule | Severity | Detects | Control |
 |---|---|---|---|
-| NEN001 | error | Persistent entity without access rules | 8.3 |
+| NEN001 | error | Persistent entity without access rules (dossier content entities excepted: they get none, NEN033) | 8.3 |
 | NEN002 | error | Dossier entity read by a role without any XPath constraint (rules add up, so one open rule shows every row) | 8.3 |
 | NEN003 | error | Strict mode off: the client could send any XPath retrieve and bypass the logged data sources | 8.3 |
 | NEN004 | error | Security level not Production | 8.3 |
@@ -186,8 +186,8 @@ Rules look at the app's own modules, plus the `NEN7513InzageLog` module even whe
 | NEN009 | error | Page or snippet reads a dossier entity directly (database/XPath source) instead of through a logging microflow | 8.15, NEN 7513 |
 | NEN010 | error | Data source on a dossier entity that is a nanoflow, does not call the inzage log, or calls it fail-open | 8.15, NEN 7513 |
 | NEN011 | warning | Java or JavaScript actions (escape the model's protection; need a recorded reason) | 8.28 |
-| NEN012 | error | Microflow callable by a user role retrieves dossier data without entity access (incl. association retrieves) | 8.3 |
-| NEN013 | error | Dossier-like entity without the tag, or tagged set ≠ `checks/dossier-entities.txt` | 5.12, NEN 7513 |
+| NEN012 | error | Microflow callable by a user role retrieves dossier data without entity access (incl. association retrieves); a `[DOSSIER-VIEW]` flow is accepted only when it applies entity access, logs and returns a non-persistent entity | 8.3 |
+| NEN013 | error | Dossier-like entity without the tag, or tagged set ≠ `checks/dossier-entities.txt` (also the `[PATIENT-IDENTITY]` set vs its `identity` lines) | 5.12, NEN 7513 |
 | NEN014 | error | Anonymous (guest) role can read dossier data | 8.3, 8.5 |
 | NEN015 | error | Read rule on a dossier entity whose XPath does not involve `[%CurrentUser%]` (no treatment-relationship scoping) | 8.3 |
 | NEN016 | error | Published OData exposes a dossier entity without a read microflow, so the exchange is not logged | 8.15, NEN 7513 |
@@ -202,6 +202,7 @@ Rules look at the app's own modules, plus the `NEN7513InzageLog` module even whe
 | NEN027 | warning | Microflow marked `[BREAK-THE-GLASS]` (emergency access): listed for CODEOWNER review. NEN012/NEN018 accept such a flow only when it logs the access and takes a reason. | 8.3, break-the-glass |
 | NEN032 | warning | Admin account `MxAdmin` with a password and no after-startup flow that sets or disables it (the CLI cannot read the password itself; the acceptance example tests the default "1" at runtime) | 8.5 |
 | NEN031 | error | Password hashing other than BCrypt, or strict page URL check off | 8.5, 8.24 |
+| NEN033 | error | Persistent dossier content entity readable by a user role, with or without XPath: the client reads it by id (`mx.data.get`) without an inzage event (found by the proof's data-API test, Dec 2026). Skips non-persistent view entities and the `[PATIENT-IDENTITY]` entity; flags an identity entity with content attributes | 8.3, 8.15, NEN 7513 |
 | BSN001 | error | A 9-digit number that passes the elfproef, near a patient word, in a tracked file (test BSNs starting with 999 pass) | 5.34, 8.33 |
 | SECR001 | error | Secret in a tracked file: private key, cloud or Git token, or a high-entropy password/token assignment (values masked; gitleaks merged when installed) | 5.17, 8.9, 8.12 |
 | VULN001 | error | Known vulnerability (CVSS ≥ 7, HIGH/CRITICAL or unrated) in a JAR, widget or module, from OSV, with the fixed version (full mode) | 8.8 |

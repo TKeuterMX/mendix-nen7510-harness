@@ -7,3 +7,5 @@ The `tester` agent (`.claude/agents/tester.md`) writes and runs these; they are 
 - `<name>.js`: a Playwright walk. Read `.nen7510-cache/verify-run.json` for `url` and `passwords_file`. Run it as one Bash call of exactly `node tests/verify/<name>.js`.
 
 Start: `tools/acceptance --serve`. Stop: `tools/acceptance --stop`. Report: `docs/verify/report.md`.
+
+Every walk that opens a dossier also runs the data-API probe (`.claude/agents/tester.md` step 4): `mx.data.get` by guid and by XPath on an own patient's content entity, from the browser console. Pass: refused or empty, or a new inzage event. Content without a new event is a FAIL, even for a patient the user treats.

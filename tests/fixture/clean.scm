@@ -6,26 +6,28 @@
             (Afspraak (attributes (Tijdstip DateTime) (Reden String 200)))
             (Notitie (attributes (Tekst String 2000) (Diagnose String 500)))
             (InzageLog (attributes (Wanneer DateTime) (Gebruiker String 200) (Aantal Integer)))
-            (ZoekFilter (attributes (Zoekterm String 200)) (persistable #f)))
+            (ZoekFilter (attributes (Zoekterm String 200)) (persistable #f))
+            (NotitieWeergave (attributes (Tekst String 2000) (Diagnose String 500)) (persistable #f)))
   (associations (Afspraak_Patient Zorg.Afspraak Zorg.Patient)
                 (Notitie_Patient Zorg.Notitie Zorg.Patient)
                 (Patient_Behandelaar Zorg.Patient System.User))))
-(set-documentation! 'Zorg.Patient "Patientdossier. [NEN7513]")
+(set-documentation! 'Zorg.Patient "Identiteit van de patient (naam, BSN, geboortedatum). [NEN7513] [PATIENT-IDENTITY]")
 (set-documentation! 'Zorg.Afspraak "Afspraak van een patient. [NEN7513]")
 (set-documentation! 'Zorg.Notitie "Medische notitie. [NEN7513]")
+(set-documentation! 'Zorg.NotitieWeergave "Niet-persistente kopie van een notitie, gevuld door DS_Notitie_Patient (logt de inzage). [NEN7513]")
 (set-documentation! 'Zorg.InzageLog "NEN 7513 log: wie bekeek welke dossiers.")
 (add-module-role! 'Zorg.Zorgverlener "Behandelt patienten.")
 (add-module-role! 'Zorg.Beheerder "Beheert de applicatie.")
 (add-user-role! 'Zorgverlener '(System.User Zorg.Zorgverlener))
 (add-user-role! 'Beheerder '(System.User Zorg.Beheerder))
-;; Dossier reads only on the treatment relation.
+;; The identity entity is read only on the treatment relation. Dossier content (Afspraak, Notitie) gives user roles no
+;; access rule at all (NEN001 skips them; a rule without rights is CE0004): a read rule, even with an XPath, lets the client
+;; read it by id without an inzage event (NEN033). Pages show non-persistent copies from a [DOSSIER-VIEW] flow.
 (grant! 'Zorg.Patient 'Zorg.Zorgverlener 'read-only '(xpath "[Zorg.Patient_Behandelaar = '[%CurrentUser%]']"))
-(grant! 'Zorg.Afspraak 'Zorg.Zorgverlener 'read-only
-        '(xpath "[Zorg.Afspraak_Patient/Zorg.Patient/Zorg.Patient_Behandelaar = '[%CurrentUser%]']"))
-(grant! 'Zorg.Notitie 'Zorg.Zorgverlener 'read-only
-        '(xpath "[Zorg.Notitie_Patient/Zorg.Patient/Zorg.Patient_Behandelaar = '[%CurrentUser%]']"))
 (grant! 'Zorg.InzageLog 'Zorg.Beheerder 'read-only)
 (grant! 'Zorg.ZoekFilter 'Zorg.Zorgverlener 'read-write 'create-anywhere)
+;; Non-persistent dossier view: a read rule without XPath is fine (no database rows to retrieve); NEN002/NEN033 skip it.
+(grant! 'Zorg.NotitieWeergave 'Zorg.Zorgverlener 'read-only)
 ;; Logging sub-microflow (not callable by a role) and a data source that applies entity access and logs the inzage.
 (create-microflow! 'Zorg
   '(microflow SUB_Patient_LogInzage
@@ -46,6 +48,44 @@
        (list-view patientListMf (microflow-source Zorg.DS_Patient_List)
          (dynamic-text patientNaamMf "{1}" Zorg.Patient.Naam)))))
 (allow! 'Zorg.Patient_Overview 'Zorg.Zorgverlener)
+;; Dossier view (NEN033 pattern): DS_Notitie_Patient re-reads the patient WITH entity access (treatment relation),
+;; logs the inzage, and lets SUB_NotitieWeergave_Maak (no user role, no entity access) copy the notes into
+;; non-persistent objects. Marked [DOSSIER-VIEW], so NEN012 accepts the sub-microflow.
+(create-microflow! 'Zorg
+  '(microflow SUB_Dossier_LogInzage
+     (parameter Patient Zorg.Patient)
+     (1 create Log Zorg.InzageLog (set Zorg.InzageLog.Wanneer "[%CurrentDateTime%]") (set Zorg.InzageLog.Aantal "1") (commit))
+     (2 end)))
+(create-microflow! 'Zorg
+  '(microflow SUB_NotitieWeergave_Maak
+     (parameter Patient Zorg.Patient)
+     (returns (list Zorg.NotitieWeergave))
+     (1 retrieve Notities (from Zorg.Notitie) (where "[Zorg.Notitie_Patient = $Patient]"))
+     (2 create-list Lijst Zorg.NotitieWeergave)
+     (3 loop N (in Notities)
+        (l1 create W Zorg.NotitieWeergave (set Zorg.NotitieWeergave.Tekst "$N/Tekst") (set Zorg.NotitieWeergave.Diagnose "$N/Diagnose"))
+        (l2 change-list Lijst add "$W"))
+     (4 end "$Lijst")))
+(create-microflow! 'Zorg
+  '(microflow DS_Notitie_Patient
+     (parameter Patient Zorg.Patient)
+     (returns (list Zorg.NotitieWeergave))
+     (1 retrieve P (from Zorg.Patient) (where "[id = $Patient]") (first))
+     (2 decision "$P != empty" (true 3) (false 6))
+     (3 call Zorg.SUB_Dossier_LogInzage (Patient "$P"))
+     (4 call Zorg.SUB_NotitieWeergave_Maak (Patient "$P") (result L))
+     (5 end "$L")
+     (6 create-list Leeg Zorg.NotitieWeergave)
+     (7 end "$Leeg")))
+(set-documentation! 'Zorg.DS_Notitie_Patient "Toont notities als kopie; logt de inzage. [DOSSIER-VIEW]")
+(transform! 'Zorg.DS_Notitie_Patient (lambda (root) (with root 'applyEntityAccess #t)))
+(allow! 'Zorg.DS_Notitie_Patient 'Zorg.Zorgverlener)
+(create-page! 'Zorg
+  '(page Patient_Dossier (layout Atlas_Core.Atlas_Default) (parameter Patient Zorg.Patient) (title "Dossier")
+     (placeholder Main
+       (list-view notitieList (microflow-source Zorg.DS_Notitie_Patient (Patient (page-parameter Patient)))
+         (dynamic-text notitieTekst "{1}" Zorg.NotitieWeergave.Tekst)))))
+(allow! 'Zorg.Patient_Dossier 'Zorg.Zorgverlener)
 ;; A database data source on an entity that is not dossier data is fine (NEN009 must stay silent).
 (create-page! 'Zorg
   '(page InzageLog_Overview (layout Atlas_Core.Atlas_Default) (title "Inzagelog")
