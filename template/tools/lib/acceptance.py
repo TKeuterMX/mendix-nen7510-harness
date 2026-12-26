@@ -8,8 +8,9 @@ What it does, in order:
     tests/acceptance/users.json become demo users (password generated, never written), and tests/acceptance/seed.scm,
     if present, adds synthetic data through an after-startup microflow. Both exist only in the copy, so no test code
     reaches production;
- 3. builds a portable package (`mendix app build`) and starts it with `bin/start` on free ports (`mendix app run`
-    takes no port, and 8080 is often taken), waits until the runtime runs;
+ 3. builds a portable package (`mendix app build`) and starts it with `bin/start` on free ports, or --port and
+    --admin-port (`mendix app run` takes no port, and 8080 is often taken), waits until the runtime runs. Deno's cache
+    (DENO_DIR) goes to .nen7510-cache/deno, so the run also works inside a sandbox that only allows project writes;
  4. sets each test user's password through the runtime admin API (`update_admin_user`), from the environment
     variable users.json names (a random one when unset, handed to the specs only);
  5. runs tests/acceptance/*.spec.js: specs that import @playwright/test with `npx playwright test`, the others with
@@ -267,7 +268,10 @@ def prepare_and_start(a, mpr, mx, tdir, data, users, passwords, work, logfile):
     port = a.port or free_port()
     if a.port and not port_free(port):
         raise Stop("poort %d is bezet" % port)
-    rt = Runtime(rdir, port, free_port(), os.path.join(work, "runtime.log"))
+    admin_port = a.admin_port or free_port()
+    if a.admin_port and not port_free(admin_port):
+        raise Stop("admin-poort %d is bezet" % admin_port)
+    rt = Runtime(rdir, port, admin_port, os.path.join(work, "runtime.log"))
     log("starten op %s" % rt.url)
     rt.start()
     try:
@@ -503,6 +507,7 @@ def main(argv=None):
                                  "CLI, create the synthetic test users, run tests/acceptance/*.spec.js and write tests.json.")
     ap.add_argument("--app", help="app folder (default: the project root)")
     ap.add_argument("--port", type=int, help="HTTP port (default: a free one; never 8080/8081/8091 on a Mac with Parallels)")
+    ap.add_argument("--admin-port", type=int, help="runtime admin port (default: a free one)")
     ap.add_argument("--keep-running", action="store_true", help="leave the app running after the specs (stop it yourself)")
     ap.add_argument("--zap", action="store_true", help="also run the OWASP ZAP baseline (docker)")
     ap.add_argument("--out", help="tests.json path (default: docs/releases/_current/tests.json)")
@@ -516,6 +521,13 @@ def main(argv=None):
 
     root = os.path.abspath(a.app) if a.app else nl.project_root()
     state = os.path.join(root, ".nen7510-cache", "verify-run.json")
+    # The CLI's web-extension build runs Deno, which caches under ~/Library/Caches/deno (macOS) or ~/.cache/deno. A
+    # sandbox that only allows writes in the project and TMPDIR refuses that ("Failed caching ... Operation not
+    # permitted"), so keep the cache in the project's gitignored .nen7510-cache for every child process.
+    if not os.environ.get("DENO_DIR"):
+        os.environ["DENO_DIR"] = os.path.join(root, ".nen7510-cache", "deno")
+    os.makedirs(os.environ["DENO_DIR"], exist_ok=True)
+    os.environ.setdefault("DENO_NO_UPDATE_CHECK", "1")
     if a.stop:
         return stop_served(state)
     if a.serve:

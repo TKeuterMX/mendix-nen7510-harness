@@ -4,10 +4,12 @@
 (add-domain! '(domain Zorg
   (entities (Patient (attributes (Naam String 200) (BSN String 9) (Geboortedatum DateTime)))
             (Afspraak (attributes (Tijdstip DateTime) (Reden String 200)))
-            (Notitie (attributes (Tekst String 2000) (Diagnose String 500))))
+            (Notitie (attributes (Tekst String 2000) (Diagnose String 500)))
+            (PatientKopie (attributes (Naam String 200)) (persistable #f)))
   (associations (Afspraak_Patient Zorg.Afspraak Zorg.Patient))))
 (set-documentation! 'Zorg.Patient "Patientdossier. [NEN7513]")
 (set-documentation! 'Zorg.Afspraak "Afspraak van een patient. [NEN7513]")
+(set-documentation! 'Zorg.PatientKopie "Niet-persistente kopie van patientgegevens. [NEN7513]")
 ;; Notitie has Diagnose but no [NEN7513] tag -> NEN013. It also gets no access rule -> NEN001.
 (add-module-role! 'Zorg.Zorgverlener "Behandelt patienten.")
 (add-module-role! 'Zorg.Beheerder "Beheert de applicatie.")
@@ -95,6 +97,32 @@
        (list-view patientListFo (microflow-source Zorg.DS_Patient_FailOpen)
          (dynamic-text patientNaamFo "{1}" Zorg.Patient.Naam)))))
 (allow! 'Zorg.Patient_Lists 'Zorg.Zorgverlener)
+;; NEN010 still fires on a non-persistent copy filled with dossier data (the create-only exemption must not cover it):
+;; one flow copies from a Patient parameter, one retrieves the Patient first. Neither logs the inzage.
+(create-microflow! 'Zorg
+  '(microflow DS_PatientKopie_Param
+     (parameter Patient Zorg.Patient)
+     (returns Zorg.PatientKopie)
+     (1 create K Zorg.PatientKopie (set Zorg.PatientKopie.Naam "$Patient/Naam"))
+     (2 end "$K")))
+(transform! 'Zorg.DS_PatientKopie_Param (lambda (root) (with root 'applyEntityAccess #t)))
+(allow! 'Zorg.DS_PatientKopie_Param 'Zorg.Zorgverlener)
+(create-microflow! 'Zorg
+  '(microflow DS_PatientKopie_Retrieve
+     (returns Zorg.PatientKopie)
+     (1 retrieve P (from Zorg.Patient) (first))
+     (2 create K Zorg.PatientKopie (set Zorg.PatientKopie.Naam "$P/Naam"))
+     (3 end "$K")))
+(transform! 'Zorg.DS_PatientKopie_Retrieve (lambda (root) (with root 'applyEntityAccess #t)))
+(allow! 'Zorg.DS_PatientKopie_Retrieve 'Zorg.Zorgverlener)
+(create-page! 'Zorg
+  '(page Patient_Kopie (layout Atlas_Core.Atlas_Default) (parameter Patient Zorg.Patient) (title "Kopie")
+     (placeholder Main
+       (data-view kopieParam (microflow-source Zorg.DS_PatientKopie_Param (Patient (page-parameter Patient)))
+         (dynamic-text kopieNaamP "{1}" Zorg.PatientKopie.Naam))
+       (data-view kopieRetrieve (microflow-source Zorg.DS_PatientKopie_Retrieve)
+         (dynamic-text kopieNaamR "{1}" Zorg.PatientKopie.Naam)))))
+(allow! 'Zorg.Patient_Kopie 'Zorg.Zorgverlener)
 ;; NEN012 over an association: a callable microflow retrieves the Patient of an Afspraak without entity access.
 (create-microflow! 'Zorg
   '(microflow ACT_Afspraak_Patient

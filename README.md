@@ -90,9 +90,9 @@ tools/dossier
 ```
 
 **Next steps:**
-1. Mark every entity that holds patient data with `[NEN7513]` in its documentation, and list it in `checks/dossier-entities.txt`.
+1. Mark every entity that holds patient data with `[NEN7513]` in its documentation, and list it in `checks/dossier-entities.txt`. Setup already wrote the patient identity entity you named there (`<Entity> identity`); give that entity `[PATIENT-IDENTITY]` too.
 2. Commit everything in one pull request with two reviewers.
-3. Using Claude Code? Add the user-level settings in [docs/claude-code-user-settings.md](docs/claude-code-user-settings.md). Auto mode rules and the sandbox live in your own settings, not in the repo. The same file has a four-step smoke test that proves the guardrails work.
+3. Using Claude Code? Add the user-level settings in [docs/claude-code-user-settings.md](docs/claude-code-user-settings.md). Auto mode rules and the sandbox live in your own settings, not in the repo. The same file has a four-step smoke test that proves the guardrails work. Sandbox note: the sandbox allows writes only in the project and `TMPDIR`; `tools/acceptance` therefore keeps Deno's cache in `.nen7510-cache/deno` (`DENO_DIR`), and the tester starts the app only through it, never with `mendix app run`.
 
 To run setup without prompts (for example in a script), pass every choice with `--set key=value`. Section 4 lists the keys.
 
@@ -112,6 +112,7 @@ To run setup without prompts (for example in a script), pass every choice with `
 | `qsm` | Use QSM (paid Mendix add-on)? | `no`, `yes` |
 | `profile` | Which care profile fits the organisation? | `klein`, `middel`, `ziekenhuis` |
 | `rto` / `rpo` | Maximum downtime / data loss | `1h` `4h` `24h` `72h` / `15m` `1h` `24h` |
+| `identity_entity` | Which entity is the patient identity entity (name, BSN, date of birth only)? | `Module.Entity`, e.g. `Zorg.Patient`; written as `<Entity> identity` into `checks/dossier-entities.txt`, so the agent never parks this decision |
 | `owner`, `owner_product`, `owner_security`, `owner_privacy`, `owner_dev`, `owner_management` | Who owns what | free text (names or handles) |
 
 **What the choices change:**
@@ -151,8 +152,8 @@ People own intent, approval, merges and releases. The agent drafts, builds, chec
 
    A person signs off. The acceptance tests go into `tests/acceptance/`, which the agent may not edit.
 3. **Build.** The agent builds with the official Mendix CLI, following the skills.
-4. **Check.** `checks/check.sh` runs. The Stop hook sends the agent back while it fails, at most three times, then hands over to a person. A finding only a person may decide (does this entity hold patient data, NEN013; an exception) goes into `docs/open-besluiten.md` with a proposal; the agent then stops with "wacht op besluit" in `DONE.md`, and CI blocks the merge until a person records the decision.
-5. **Verify, by someone else.** The builder does not test its own work (four-eyes, 8.25/8.29). The `verify` skill hands the change to the `tester` agent, which works from the spec with a fresh context: it writes synthetic users and seed data in `tests/verify/`, starts a throw-away copy with `tools/acceptance --serve`, walks every role in a browser (a patient without or with an ended treatment relationship must stay invisible, also through search, direct URLs and APIs; opening a record must write an inzage event), stops the app and writes `docs/verify/report.md` with the model signature it tested. The Stop hook does not let the builder finish a model change without a current report from the tester (passed; or partial or blocked, written up as "not verified"); the report must be byte for byte the one the tester returned (its sha256 is in the tester's reply in the session transcript). This is developer verification by a second agent, not independent acceptance: the protected acceptance tests in `tests/acceptance/` and the human release approval stay separate steps. Run the tester in a disposable environment with synthetic data only.
+4. **Check.** `checks/check.sh` runs. The Stop hook sends the agent back while it fails, at most three times, then hands over to a person; giving up is only allowed with "not verified" in `DONE.md` (one extra try to write it, then the hook stops anyway). A finding only a person may decide (does this entity hold patient data, NEN013; an exception) goes into `docs/open-besluiten.md` with a proposal; the agent then stops with "wacht op besluit" in `DONE.md`, and CI blocks the merge until a person records the decision.
+5. **Verify, by someone else.** The builder does not test its own work (four-eyes, 8.25/8.29). The `verify` skill hands the change to the `tester` agent, which works from the spec with a fresh context: it writes synthetic users and seed data in `tests/verify/`, starts a throw-away copy with `tools/acceptance --serve`, walks every role in a browser (a patient without or with an ended treatment relationship must stay invisible, also through search, direct URLs and APIs; opening a record must write an inzage event), stops the app and writes `docs/verify/report.md` with the model signature it tested. The Stop hook does not let the builder finish a model change without a current report from the tester (passed; or partial or blocked, written up as "not verified"); the report must be byte for byte the one the tester returned (its sha256 is in the tester's reply or, for a background tester, its hand-back message in the session transcript). This is developer verification by a second agent, not independent acceptance: the protected acceptance tests in `tests/acceptance/` and the human release approval stay separate steps. Run the tester in a disposable environment with synthetic data only.
 6. **Pull request.** Small, one intent per branch. AI commits carry `Assisted-by: <tool> <model>`. The PR template asks for the risk tier and the evidence.
 7. **Review.** The tier follows from the paths touched, not from the author. A fresh agent reviews first against `REVIEW.md` (at most five nits). Then one person reviews, or two for tier *critical*, one of them a CODEOWNER.
 8. **Release.** A person approves and deploys. `tools/evidence <version> --approver … --target … --rollback "…"` writes the release evidence and reports four states: evidence generated, evidence complete for the profile, release criteria met (checks passed, acceptance tests passed on exactly this commit, no expired exceptions, and more per profile in `tools/data/profiles.json`), and independently approved (the approver is not an author of the release). It exits 0 only when the release criteria are met; an incomplete pack is still written for investigation. Follow `docs/releasechecklist.md`.
@@ -184,7 +185,7 @@ Rules look at the app's own modules, plus the `NEN7513InzageLog` module even whe
 | NEN007 | error | Published REST or OData service without authentication | 8.26 |
 | NEN008 | error | Constant named like a secret with a default value (the value is never printed) | 8.9, 5.17 |
 | NEN009 | error | Page or snippet reads a dossier entity directly (database/XPath source) instead of through a logging microflow | 8.15, NEN 7513 |
-| NEN010 | error | Data source on a dossier entity that is a nanoflow, does not call the inzage log, or calls it fail-open | 8.15, NEN 7513 |
+| NEN010 | error | Data source on a dossier entity that is a nanoflow, does not call the inzage log, or calls it fail-open (a flow that only creates a new non-persistent object, such as an empty input form, is not a read) | 8.15, NEN 7513 |
 | NEN011 | warning | Java or JavaScript actions (escape the model's protection; need a recorded reason) | 8.28 |
 | NEN012 | error | Microflow callable by a user role retrieves dossier data without entity access (incl. association retrieves); a `[DOSSIER-VIEW]` flow is accepted only when it applies entity access, logs and returns a non-persistent entity | 8.3 |
 | NEN013 | error | Dossier-like entity without the tag, or tagged set ≠ `checks/dossier-entities.txt` (also the `[PATIENT-IDENTITY]` set vs its `identity` lines) | 5.12, NEN 7513 |
@@ -200,7 +201,7 @@ Rules look at the app's own modules, plus the `NEN7513InzageLog` module even whe
 | NEN024 | warning | Role design that widens access (`manageAllRoles` on a non-admin role, guest sharing a clinical module role) | 5.15, 5.18 |
 | NEN026 | error | A user role can create, change or delete inzage-log records | 8.15, NEN 7513 |
 | NEN027 | warning | Microflow marked `[BREAK-THE-GLASS]` (emergency access): listed for CODEOWNER review. NEN012/NEN018 accept such a flow only when it logs the access and takes a reason. | 8.3, break-the-glass |
-| NEN032 | warning | Admin account `MxAdmin` with a password and no after-startup flow that sets or disables it (the CLI cannot read the password itself; the acceptance example tests the default "1" at runtime) | 8.5 |
+| NEN032 | warning | Admin account `MxAdmin` with a password and no after-startup flow that sets or disables it (the CLI cannot read the password itself; the acceptance example and the tester test the default "1" at runtime; the builder runs `tools/set-admin-password`) | 8.5 |
 | NEN031 | error | Password hashing other than BCrypt, or strict page URL check off | 8.5, 8.24 |
 | NEN033 | error | Persistent dossier content entity readable by a user role, with or without XPath: the client reads it by id (`mx.data.get`) without an inzage event (found by the proof's data-API test, Dec 2026). Skips non-persistent view entities and the `[PATIENT-IDENTITY]` entity; flags an identity entity with content attributes | 8.3, 8.15, NEN 7513 |
 | BSN001 | error | A 9-digit number that passes the elfproef, near a patient word, in a tracked file (test BSNs starting with 999 pass) | 5.34, 8.33 |

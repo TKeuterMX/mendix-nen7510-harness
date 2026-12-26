@@ -7,7 +7,8 @@
             (Notitie (attributes (Tekst String 2000) (Diagnose String 500)))
             (InzageLog (attributes (Wanneer DateTime) (Gebruiker String 200) (Aantal Integer)))
             (ZoekFilter (attributes (Zoekterm String 200)) (persistable #f))
-            (NotitieWeergave (attributes (Tekst String 2000) (Diagnose String 500)) (persistable #f)))
+            (NotitieWeergave (attributes (Tekst String 2000) (Diagnose String 500)) (persistable #f))
+            (NoodtoegangAanvraag (attributes (BSN String 9) (Reden String 500)) (persistable #f)))
   (associations (Afspraak_Patient Zorg.Afspraak Zorg.Patient)
                 (Notitie_Patient Zorg.Notitie Zorg.Patient)
                 (Patient_Behandelaar Zorg.Patient System.User))))
@@ -15,6 +16,7 @@
 (set-documentation! 'Zorg.Afspraak "Afspraak van een patient. [NEN7513]")
 (set-documentation! 'Zorg.Notitie "Medische notitie. [NEN7513]")
 (set-documentation! 'Zorg.NotitieWeergave "Niet-persistente kopie van een notitie, gevuld door DS_Notitie_Patient (logt de inzage). [NEN7513]")
+(set-documentation! 'Zorg.NoodtoegangAanvraag "Niet-persistent invoerformulier voor noodtoegang (BSN, reden). [NEN7513]")
 (set-documentation! 'Zorg.InzageLog "NEN 7513 log: wie bekeek welke dossiers.")
 (add-module-role! 'Zorg.Zorgverlener "Behandelt patienten.")
 (add-module-role! 'Zorg.Beheerder "Beheert de applicatie.")
@@ -93,6 +95,22 @@
        (list-view logList (database-source Zorg.InzageLog)
          (dynamic-text logAantal "{1}" Zorg.InzageLog.Aantal)))))
 (allow! 'Zorg.InzageLog_Overview 'Zorg.Beheerder)
+;; NEN010 silent: an empty input form. Its data source only creates a new non-persistent [NEN7513] object (the user
+;; types a BSN and a reason); no dossier data is read, so there is no inzage to log.
+(grant! 'Zorg.NoodtoegangAanvraag 'Zorg.Zorgverlener 'read-write 'create-anywhere)
+(create-microflow! 'Zorg
+  '(microflow DS_NoodtoegangAanvraag_Nieuw
+     (returns Zorg.NoodtoegangAanvraag)
+     (1 create A Zorg.NoodtoegangAanvraag)
+     (2 end "$A")))
+(allow! 'Zorg.DS_NoodtoegangAanvraag_Nieuw 'Zorg.Zorgverlener)
+(create-page! 'Zorg
+  '(page Noodtoegang_Aanvragen (layout Atlas_Core.Atlas_Default) (title "Noodtoegang")
+     (placeholder Main
+       (data-view aanvraagView (microflow-source Zorg.DS_NoodtoegangAanvraag_Nieuw)
+         (text-box aanvraagBsn Zorg.NoodtoegangAanvraag.BSN)
+         (text-box aanvraagReden Zorg.NoodtoegangAanvraag.Reden)))))
+(allow! 'Zorg.Noodtoegang_Aanvragen 'Zorg.Zorgverlener)
 ;; Break-the-glass done right: marked [BREAK-THE-GLASS], takes a reason (Toelichting) and logs the inzage. Its helper
 ;; SUB_Noodtoegang_Maak (no user role) reads Patient without entity access (it must find a patient without a treatment
 ;; relation): the marker covers it. NEN012 accepts it, NEN027 warns once. ACT_Noodtoegang_Knop (callable, unmarked)

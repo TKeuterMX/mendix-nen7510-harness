@@ -3,8 +3,12 @@
 ;; Administrator, manages every user) exists in every environment the package goes to. Set the admin password from the
 ;; deployment (Mendix Cloud: Environments > Change admin password; else a constant or environment variable that an
 ;; after-startup microflow applies) or disable the account.
+;; Build rule (AGENTS.md, skill user-lifecycle): the builder runs tools/set-admin-password, which sets a random
+;; 32-character model password that nobody sees; each environment sets its own at deploy.
 ;; Limitation: the CLI redacts adminPassword (`(redacted)` for every non-empty value, so "1" cannot be told from a
-;; strong password; `(posture-view)` leaves it out). The rule therefore warns, it does not fail, when (a) app security is
+;; strong password; `(posture-view)` leaves it out). Tested on mendix 0.9.0-beta: also redacted in the element view and
+;; inside a transform! snapshot, so no read can tell "default" from "set". The hard check is the tester's sign-in probe
+;; (MxAdmin with "1" must fail; a success makes the report failed). The rule therefore warns, it does not fail, when (a) app security is
 ;; on, (b) adminUserName is still the default "MxAdmin" and an admin password is set, and (c) no after-startup microflow
 ;; (itself or up to 3 levels of sub-microflows) refers to the admin account: an XPath or change value that names the
 ;; admin user, or a call to a flow or action named like *admin*. Renaming the account or handling it at startup
@@ -33,8 +37,8 @@
              (property ps 'adminPassword #f)
              (not (and p (nen032-refers-admin? (cdr p) admin table 3))))
         (list (nen-finding "NEN032" 'warning "ProjectSecurity"
-                           (string-append "administrator account " admin " keeps the password from the model (new apps: "
-                                          "\"1\"; the CLI cannot read it): set it from the deployment (constant/env "
-                                          "applied at startup, or Change admin password) or disable the account")
+                           (string-append "administrator account " admin " may keep the model password (new apps: \"1\"; the "
+                                          "CLI cannot read it): run tools/set-admin-password (random, never shown) and "
+                                          "let each environment set its own at deploy, or disable the account at startup")
                            "8.5"))
         '())))

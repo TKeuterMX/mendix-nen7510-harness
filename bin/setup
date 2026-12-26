@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Install the NEN 7510 harness into a Mendix app project.
 #   bin/setup <project-dir>                      ask every choice (no defaults: each one is a decision)
-#   bin/setup <project-dir> --set key=value ...  non-interactive; missing choices are still asked
+#   bin/setup <project-dir> --set key=value ...  non-interactive; missing choices are still asked (identity_entity=Module.Entity too)
 #   bin/setup <project-dir> --force              overwrite harness files that already exist
 # Writes keuzes.md (the recorded choices, audit evidence for NEN 7510 8.25), copies the template, and installs
 # the CI and tool adapter that match the choices. Bash 3.2 compatible (macOS).
@@ -61,6 +61,16 @@ OWNER_SECURITY="$(ask_text owner_security 'Security officer / CISO (naam of @han
 OWNER_PRIVACY="$(ask_text owner_privacy 'Privacy officer / FG die de inzagelog controleert (naam of @handle)')"
 OWNER_DEV="$(ask_text owner_dev 'Lead ontwikkelaar of bouwpartner (naam of @handle)')"
 OWNER_MANAGEMENT="$(ask_text owner_management 'Directie / eindverantwoordelijke ISMS (naam)')"
+# The patient identity entity (name, BSN, date of birth): a person decides it here, so the agent never has to park
+# NEN013 for it. Written as "<Entity> identity" into checks/dossier-entities.txt; content entities are classified later.
+IDENTITY="$(value_of identity_entity)"
+if [ -z "$IDENTITY" ] && [ -t 0 ]; then
+  while :; do printf '\nPatiënt-identiteitsentiteit (Module.Entiteit met alleen naam, BSN, geboortedatum; bijv. Zorg.Patient): '; read -r IDENTITY
+    case "$IDENTITY" in [A-Za-z]*.[A-Za-z]*) printf '%s' "$IDENTITY" | grep -Eq '^[A-Za-z][A-Za-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*$' && break;; esac
+    echo "  Geef een gekwalificeerde naam, bijv. Zorg.Patient"; done
+fi
+[ -n "$IDENTITY" ] || { echo "missing choice identity_entity (pass --set identity_entity=<Module.Entity>, e.g. Zorg.Patient)" >&2; exit 2; }
+printf '%s' "$IDENTITY" | grep -Eq '^[A-Za-z][A-Za-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*$' || { echo "invalid value identity_entity=$IDENTITY (expected Module.Entity)" >&2; exit 2; }
 ROWS=""; ENV=""
 while IFS= read -r line <&3; do
   [ -z "$line" ] && continue
@@ -73,6 +83,9 @@ done 3<<EOF
 $CHOICES
 EOF
 get() { echo "$ENV" | sed -n "s/^$1=//p"; }
+ROWS="$ROWS| Welke entiteit is de patiënt-identiteitsentiteit (alleen naam, BSN, geboortedatum)? | \`$IDENTITY\` | Mag gelezen worden onder een XPath op de behandelrelatie; dossierinhoud niet (NEN033). In checks/dossier-entities.txt | $WHO | $TODAY |
+"; ENV="${ENV}identity_entity=$IDENTITY
+"
 
 copy() { # src dst
   if [ -e "$2" ] && [ $FORCE -eq 0 ]; then echo "  kept     ${2#$PROJECT/}"; return; fi
@@ -85,7 +98,7 @@ find . -type f | sed 's|^\./||' | while read -r f; do
   case "$dst" in .claude/settings.json|.claude/hooks/*|.claude/agents/*) [ "$(get ai_tool)" = claude-code ] || continue;; CLAUDE.md) [ "$(get ai_tool)" = claude-code ] || continue;; esac
   copy "$HARNESS/template/$f" "$PROJECT/$dst"
 done
-chmod +x "$PROJECT"/.claude/hooks/*.sh "$PROJECT"/checks/*.sh "$PROJECT"/tools/dossier "$PROJECT"/tools/evidence "$PROJECT"/tools/audit "$PROJECT"/tools/kwartaalrapport "$PROJECT"/tools/acceptance "$PROJECT"/tools/model-sig 2>/dev/null || true
+chmod +x "$PROJECT"/.claude/hooks/*.sh "$PROJECT"/checks/*.sh "$PROJECT"/tools/dossier "$PROJECT"/tools/evidence "$PROJECT"/tools/audit "$PROJECT"/tools/kwartaalrapport "$PROJECT"/tools/acceptance "$PROJECT"/tools/model-sig "$PROJECT"/tools/set-admin-password 2>/dev/null || true
 
 case "$(get ai_tool)" in
   github-copilot) copy "$HARNESS/adapters/copilot/copilot-instructions.md" "$PROJECT/.github/copilot-instructions.md" ;;
@@ -100,6 +113,16 @@ case "$(get vcs_ci)" in
   team-server) copy "$HARNESS/ci/team-server/pre-push" "$PROJECT/.githooks/pre-push"; git -C "$PROJECT" config core.hooksPath .githooks 2>/dev/null || true ;;
 esac
 
+DE="$PROJECT/checks/dossier-entities.txt"
+if [ ! -e "$DE" ]; then
+  printf '# Dossier entities ([NEN7513] in the model); change only by PR (docs/CONTRACTS.md).\n# Identity entity chosen at setup on %s by %s:\n%s identity\n' "$TODAY" "$WHO" "$IDENTITY" > "$DE"
+  echo "  written  checks/dossier-entities.txt ($IDENTITY identity)"
+elif grep -Eq '^[^#[:space:]]+[[:space:]]+identity' "$DE"; then
+  grep -Eq "^$IDENTITY[[:space:]]+identity" "$DE" || echo "  note     checks/dossier-entities.txt already names another identity entity; kept (change it by PR)"
+  echo "  kept     checks/dossier-entities.txt"
+else
+  printf '%s identity\n' "$IDENTITY" >> "$DE"; echo "  updated  checks/dossier-entities.txt (+ $IDENTITY identity)"
+fi
 mkdir -p "$PROJECT/vendor/modules"; copy "$HARNESS/modules/NEN7513InzageLog.mpk" "$PROJECT/vendor/modules/NEN7513InzageLog.mpk"
 CO="$PROJECT/CODEOWNERS"; [ "$(get vcs_ci)" = github ] && CO="$PROJECT/.github/CODEOWNERS"
 if [ ! -e "$CO" ] || [ $FORCE -eq 1 ]; then mkdir -p "$(dirname "$CO")"; cat > "$CO" <<EOF
@@ -166,4 +189,4 @@ echo "Done. Next steps:"
 echo "  -  Read keuzes.md and commit it with the harness files (one pull request, two reviewers)."
 [ "$(get ai_tool)" = claude-code ] && echo "  -  Claude Code: add the user settings from $HARNESS/docs/claude-code-user-settings.md to ~/.claude/settings.json (auto mode rules and sandbox live there, not in the repo)."
 echo "  -  Run: checks/check.sh   (must pass before the first AI change)"
-echo "  -  Mark entities with patient data with [NEN7513] in their documentation; the checks key on it."
+echo "  -  Mark entities with patient data with [NEN7513] in their documentation; the checks key on it. $IDENTITY also gets [PATIENT-IDENTITY]."

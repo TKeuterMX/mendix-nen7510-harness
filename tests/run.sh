@@ -56,7 +56,8 @@ then row "NEN027 lists marked flows (clean: 1)" PASS "defects $hit_d, clean $hit
 else row "NEN027 lists marked flows (clean: 1)" FAIL "defects $hit_d, clean $hit_c"; fi
 
 # Planted variants that one rule must report (several defects share a rule; each must show up on its own).
-for pat in "NEN010 .*nanoflow data source" "NEN010 .*fail-open" "NEN010 .*logs no inzage" "NEN012 .*ACT_Afspraak_Patient" \
+for pat in "NEN010 .*nanoflow data source" "NEN010 .*fail-open" "NEN010 .*logs no inzage" \
+           "NEN010 .*DS_PatientKopie_Param returns dossier data" "NEN010 .*DS_PatientKopie_Retrieve returns dossier data" "NEN012 .*ACT_Afspraak_Patient" \
            "NEN012 .*ACT_Noodtoegang_ZonderLog: break-the-glass marker without logging/reason" \
            "NEN013 .*Zorg.Afspraak: tagged" "NEN013 .*Zorg.Notitie: listed" "NEN018 .*REST operation" "NEN018 .*SOAP operation" \
            "NEN012 .*SUB_Noodtoegang_Open: callable" "NEN020 .*Data grid 2" "NEN020 .*export button" "NEN020 .*Log_Uitwisseling" \

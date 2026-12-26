@@ -4,8 +4,10 @@
                                             error is a human decision (NEN013, EXC001, EXC002) with an exact row
                                             (rule and location cells) in the table; else print the open ones, exit 1.
   stop-lib.py tester <transcript> <report>  exit 0 when the transcript holds an Agent/Task call with subagent_type
-                                            "tester" whose result contains "tester-report-sha256: <sha256 of report>".
-                                            A builder cannot forge a tool result, so the report must come from the tester.
+                                            "tester" whose result contains "tester-report-sha256: <sha256 of report>":
+                                            the tool result, or (background agent) the hand-back message or task
+                                            notification Claude Code queues for that agent. A builder cannot forge
+                                            those, so the report must come from the tester.
 """
 import hashlib
 import json
@@ -61,24 +63,63 @@ def walk(o):
             yield from walk(v)
 
 
+AGENT_MSG = re.compile(r'^\s*<agent-message from="([^"]+)">')
+TASK_NOTE = re.compile(r"<tool-use-id>([^<]+)</tool-use-id>")
+
+
+def harness_texts(e):
+    """Text that only Claude Code itself writes into the transcript: queued hand-backs and task notifications."""
+    if e.get("type") == "queue-operation" and isinstance(e.get("content"), str):
+        yield e["content"]
+    att = e.get("attachment")
+    if e.get("type") == "attachment" and isinstance(att, dict) and isinstance(att.get("prompt"), str):
+        yield att["prompt"]
+
+
 def tester(transcript, report):
+    """The tester's reply reaches the transcript in one of three forms: the Agent tool result (foreground agent), the
+    tool-use result's hand-back report, or, for a background agent, a hand-back message (<agent-message from="id">)
+    or task notification (<tool-use-id>) that Claude Code queues later. All three are written by Claude Code, not by
+    the builder; text the builder writes itself (assistant turns, tool inputs such as SendMessage) never counts."""
     sha = hashlib.sha256(open(report, "rb").read()).hexdigest()
-    ids, results = set(), {}
+    want = "tester-report-sha256: " + sha
+    ids, agents, texts = set(), set(), []   # tester tool_use ids, tester agent ids, (kind, key, text)
     for line in open(transcript, encoding="utf-8", errors="replace"):
         try:
             e = json.loads(line)
         except ValueError:
             continue
-        for d in walk(e):
+        if not isinstance(e, dict):
+            continue
+        tur = e.get("toolUseResult") if isinstance(e.get("toolUseResult"), dict) else {}
+        for d in walk(e.get("message") or e):
             if d.get("type") == "tool_use" and d.get("name") in ("Agent", "Task") and \
                     (d.get("input") or {}).get("subagent_type") == "tester":
                 ids.add(d.get("id"))
             elif d.get("type") == "tool_result" and d.get("tool_use_id"):
-                results.setdefault(d["tool_use_id"], []).append(json.dumps(d.get("content"), ensure_ascii=False))
-    for i in ids:
-        if any("tester-report-sha256: " + sha in r for r in results.get(i, [])):
+                tid = d["tool_use_id"]
+                texts.append(("tool", tid, json.dumps(d.get("content"), ensure_ascii=False)))
+                if tur.get("agentId"):
+                    texts.append(("agent-of", tid, tur["agentId"]))
+                hb = tur.get("handbackReport")
+                if isinstance(hb, dict) and isinstance(hb.get("text"), str):
+                    texts.append(("tool", tid, hb["text"]))
+        for t in harness_texts(e):
+            m = AGENT_MSG.match(t)
+            if m:
+                texts.append(("agent", m.group(1), t))
+            # Only the first <tool-use-id>: Claude Code writes it before the <summary>, and a background Bash
+            # notification's summary is the builder's own command description (a forged id there must not count).
+            m2 = TASK_NOTE.search(t)
+            if m2 and t.lstrip().startswith("<task-notification>"):
+                texts.append(("tool", m2.group(1).strip(), t))
+    for kind, key, val in texts:
+        if kind == "agent-of" and key in ids:
+            agents.add(val)
+    for kind, key, val in texts:
+        if want in val and ((kind == "tool" and key in ids) or (kind == "agent" and key in agents)):
             return 0
-    print("no tester result with tester-report-sha256: %s (%d tester call(s) found)" % (sha, len(ids)))
+    print("no tester result with %s (%d tester call(s) found)" % (want, len(ids)))
     return 1
 
 

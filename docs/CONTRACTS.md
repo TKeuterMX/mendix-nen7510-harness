@@ -9,13 +9,13 @@ The files and formats that the parts of the harness hand to each other. Change t
 | `checks/` (check.sh, nen-rules/, bsn-scan.py, secret-scan.py, vuln-scan.py, report.py) | harness | yes |
 | `checks/bsn-allowlist.txt`, `checks/secret-allowlist.txt` | people, via PR (excluded from the checks hash) | yes |
 | `checks/exceptions.tsv` | people, via PR | yes |
-| `checks/dossier-entities.txt` | people, via PR | yes |
+| `checks/dossier-entities.txt` | setup writes the identity line; then people, via PR | yes |
 | `tools/` (audit, evidence, dossier, quarterly report) | harness | yes |
 | `docs/releases/<version>/` | `tools/evidence` | written by CI/release step only |
 | `.nen7510-harness` | setup | yes |
 
 ## `.nen7510-choices`
-Shell-style `key=value` lines, one per choice: `ai_tool, model_access, hosting, vcs_ci, log_store, idp, anonymous, review, qsm, profile, rto, rpo, owner_*`. `keuzes.md` is the human-readable form of the same choices.
+Shell-style `key=value` lines, one per choice: `ai_tool, model_access, hosting, vcs_ci, log_store, idp, anonymous, review, qsm, profile, rto, rpo, identity_entity, owner_*`. `keuzes.md` is the human-readable form of the same choices.
 
 ## `.nen7510-harness`
 ```
@@ -40,7 +40,7 @@ NEN015	Zorg.Patient	Privacy officer reads all records for log review (role Zorg.
 ## `checks/dossier-entities.txt`
 One qualified entity name per line (`Zorg.Patient`). Must equal the set of entities whose documentation contains `[NEN7513]`:
 an entity tagged but not listed, or listed but not tagged, is an `NEN013` error. So removing a tag cannot silently switch rules off.
-A line may carry a second word `identity` (`Zorg.Patient identity`): that entity is the patient identity entity. The set of such lines must equal the entities whose documentation contains `[PATIENT-IDENTITY]` (check.sh prints them as `#identity|...`); each difference is an `NEN013` error. NEN033 skips identity entities (they may be read under a treatment-relation XPath) and reports every other persistent dossier entity that a user role can read, so only a person can exempt one.
+A line may carry a second word `identity` (`Zorg.Patient identity`): that entity is the patient identity entity. `bin/setup` asks for it (`identity_entity`, required) and writes that line when it creates the file (it appends it when the file has no identity line, and never replaces another one); the person answering setup makes that decision. Content entities are added later by a person via `docs/open-besluiten.md`. The set of such lines must equal the entities whose documentation contains `[PATIENT-IDENTITY]` (check.sh prints them as `#identity|...`); each difference is an `NEN013` error. NEN033 skips identity entities (they may be read under a treatment-relation XPath) and reports every other persistent dossier entity that a user role can read, so only a person can exempt one.
 
 Model markers in documentation: `[NEN7513]` (dossier entity), `[PATIENT-IDENTITY]` (identity entity, see above), `[BREAK-THE-GLASS]` (emergency-access microflow, NEN012/NEN027), `[DOSSIER-VIEW]` (data-source microflow that applies entity access, logs the inzage and returns a non-persistent entity; NEN012/NEN018 accept the sub-microflows it calls).
 
@@ -96,7 +96,10 @@ First two lines, then a table `requirement | role | check | result | evidence` (
 model-sig: <tools/model-sig: 16 hex, sha of *.mpr and mprcontents/>
 status: passed | partial | failed | blocked
 ```
-The tester ends its reply with `tester-report-sha256: <sha256 of report.md>`. The Stop hook accepts the report when model-sig equals the current model, status is passed (or partial or blocked, with "not verified" in `DONE.md`; partial = every check that ran passed, some could not run in a test session), and that sha256 of the current file appears in the tool result of an Agent call with `subagent_type` tester in this session's transcript (`stop-lib.py tester`). The builder can write the file but cannot forge the tester's tool result. `.nen7510-cache/verify-run.json` (mode 600, gitignored) holds the running app of `tools/acceptance --serve`: url, pid, admin port and password, users, `passwords_file` (outside the repo).
+The tester ends its reply with `tester-report-sha256: <sha256 of report.md>`. The Stop hook accepts the report when model-sig equals the current model, status is passed (or partial or blocked, with "not verified" in `DONE.md`; partial = every check that ran passed, some could not run in a test session), and that sha256 of the current file appears in the tester's reply in this session's transcript (`stop-lib.py tester`): the tool result of an Agent call with `subagent_type` tester, its hand-back report, or, for a background agent, the hand-back message (`<agent-message from="<agentId>">`, queue-operation or queued_command attachment) or task notification (`<tool-use-id>`) that Claude Code queues for that call. The builder can write the file but cannot forge those entries; its own text and tool inputs (for example SendMessage) never count. `.nen7510-cache/verify-run.json` (mode 600, gitignored) holds the running app of `tools/acceptance --serve`: url, pid, admin port and password, users, `passwords_file` (outside the repo).
+
+## Stop hook give-up (`.claude/hooks/on-stop.sh`)
+Each gate (checks: counter `tries`; tester report: `vtries`, in `.claude/.stop-state/`) sends the agent back at most three times. On the third failure the agent may stop only when `DONE.md` contains "not verified" or "niet geverifieerd"; otherwise the hook blocks once more with only that instruction (counter `<name>-final`) and then stops anyway, so it never loops. A pass resets both counters.
 
 ## Agent sessions (`docs/agent-sessions/YYYY-MM-DD_<id8>.json`, SessionEnd hook)
 Keys: `session_id, tool, started, ended, models, turns, tool_counts, files_touched, denials, stop_hook_returns, git_head_end, end_reason`. Metadata only, never prompt or code content. `tools/evidence` puts the sessions since the previous tag under `agent-sessions/` in `evidence.zip`; `tools/audit sessions` lists them.

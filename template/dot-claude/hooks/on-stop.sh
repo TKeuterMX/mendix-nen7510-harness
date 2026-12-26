@@ -5,7 +5,8 @@
 #  2. When the model has changes that are not on the upstream branch (or there is no git): docs/verify/report.md from
 #     the independent tester agent exists for exactly this model (model-sig = tools/model-sig), says passed or blocked,
 #     and is byte for byte the report the tester returned in this session (sha256 in the tester's tool result). A blocked report must be written up in DONE.md as "not verified".
-# Each gate gives up after 3 tries in a row and lets the agent report, so it never loops.
+# Each gate gives up after 3 tries in a row and lets the agent report, so it never loops. Giving up requires "not
+# verified" (or "niet geverifieerd") in DONE.md: without it the hook asks once more for exactly that, then stops anyway.
 set -u
 input=$(cat 2>/dev/null || true)
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
@@ -13,8 +14,16 @@ state=.claude/.stop-state; mkdir -p "$state"
 
 giveup() { # $1 counter name, $2 message, $3 details
   local t; t=$(cat "$state/$1" 2>/dev/null || echo 0); t=$((t + 1)); echo "$t" > "$state/$1"
-  if [ "$t" -ge 3 ]; then echo 0 > "$state/$1"; echo "$2 (3 tries); stopping so a person can look."; echo "$3" | tail -20; exit 0; fi
-  echo "$2 (try $t of 3):" >&2; echo "$3" | tail -40 >&2; exit 2
+  if [ "$t" -lt 3 ]; then echo "$2 (try $t of 3):" >&2; echo "$3" | tail -40 >&2; exit 2; fi
+  # Giving up means the work is not verified: DONE.md must say so before the agent may stop. One extra chance (a
+  # separate counter), then the hook stops anyway, so it never loops.
+  if ! grep -Eqi "not verified|niet geverifieerd" DONE.md 2>/dev/null && [ "$(cat "$state/$1-final" 2>/dev/null || echo 0)" = 0 ]; then
+    echo 1 > "$state/$1-final"; echo 2 > "$state/$1"
+    echo "Gate not passed after 3 tries: $2. You may stop only after you write in DONE.md that the work is \"not verified\" (niet geverifieerd), with this reason. Do that now; change nothing else (last try)." >&2
+    echo "$3" | tail -20 >&2; exit 2
+  fi
+  echo 0 > "$state/$1"; echo 0 > "$state/$1-final"
+  echo "$2 (3 tries); stopping so a person can look."; echo "$3" | tail -20; exit 0
 }
 
 # Gate 1: checks. The signature covers every model file (tools/model-sig), so nested mprcontents edits count.
@@ -35,7 +44,7 @@ if [ "$(cat "$state/passed" 2>/dev/null)" != "$sig" ]; then
     fi
   fi
   [ $rc -eq 0 ] || [ $pending -eq 1 ] || giveup tries "checks/check.sh failed. Fix these before you stop (only NEN013 classification and exceptions may go to a person via docs/open-besluiten.md)" "$out"
-  [ $pending -eq 1 ] || echo "$sig" > "$state/passed"; echo 0 > "$state/tries"
+  [ $pending -eq 1 ] || echo "$sig" > "$state/passed"; echo 0 > "$state/tries"; echo 0 > "$state/tries-final"
 fi
 
 # Gate 2: independent tester report for this model.
@@ -63,7 +72,7 @@ tp=$(printf '%s' "$input" | python3 -c 'import json,sys
 try: print(json.load(sys.stdin).get("transcript_path",""))
 except Exception: print("")' 2>/dev/null)
 if [ -n "$tp" ] && [ -f "$tp" ]; then
-  why=$(python3 -I "$lib" tester "$tp" "$rep") || giveup vtries "docs/verify/report.md is not the report the tester agent returned in this session (its reply must end with tester-report-sha256 of the report)" "$why
+  why=$(python3 -I "$lib" tester "$tp" "$rep") || giveup vtries "docs/verify/report.md is not the report the tester agent returned in this session (its final reply or hand-back must end with tester-report-sha256 of the report)" "$why
 $how"
 fi
 case "$rstat" in
@@ -71,5 +80,5 @@ case "$rstat" in
   blocked|partial) grep -Eqi "not verified|niet geverifieerd" DONE.md 2>/dev/null || giveup vtries "The tester report says $rstat: list what was not verified in DONE.md (\"not verified\") with the reason" "$(grep -E 'NOT RUN|^status' "$rep" | head -30)" ;;
   *) giveup vtries "The tester report says status '$rstat'. Fix every FAIL, then ask the tester again" "$(grep -E 'FAIL|NOT RUN' "$rep" | head -30)" ;;
 esac
-echo 0 > "$state/vtries"; echo "checks passed; tester report current ($rstat)"
+echo 0 > "$state/vtries"; echo 0 > "$state/vtries-final"; echo "checks passed; tester report current ($rstat)"
 exit 0

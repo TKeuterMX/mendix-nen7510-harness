@@ -35,17 +35,20 @@ tools/evidence v1.4.0 --approver @po --target "Mendix Cloud productie" --rollbac
 - Exit 0 = complete; 1 = written but incomplete (no approver, target or rollback plan; checks failed or not run); 2 = error.
 - Previous role matrix: `docs/releases/<prev>/evidence.zip` if present locally, `--previous-zip`, or `gh release download` on GitHub. Without it the diff says "nulmeting".
 
-## `tools/acceptance [--app <dir>] [--port N] [--keep-running] [--zap] [--out <file>]`
+## `tools/acceptance [--app <dir>] [--port N] [--admin-port N] [--keep-running] [--zap] [--out <file>]`
 Runs `tests/acceptance/*.spec.js` against the real app (8.26, 8.29) and writes `tests.json` (default `docs/releases/_current/tests.json`): `{generated, app, status, url, runner, results: [{spec, test, status: passed|failed|skipped, duration_ms, error}], zap, summary}`.
 
 1. Copies the app to a temporary folder and applies an overlay to that copy only (`mendix script run`): the users in `tests/acceptance/users.json` become demo users, `tests/acceptance/seed.scm` adds synthetic data through an after-startup microflow. The model in git never changes, so no test code reaches production.
-2. Builds a portable package (`mendix app build`) and starts it with `bin/start` on free ports (`mendix app run` has no port option); waits for the runtime.
+2. Builds a portable package (`mendix app build`) and starts it with `bin/start` on free ports, or `--port`/`--admin-port` (`mendix app run` has no port option); waits for the runtime. Deno's cache (`DENO_DIR`, used by the CLI's web-extension build) goes to `.nen7510-cache/deno`, so a sandbox that only allows writes in the project works.
 3. Sets each test user's password through the runtime admin API (`update_admin_user`) from the environment variable `users.json` names; unset = random, for that run only.
 4. Runs the specs: Node test runner + `playwright` library, or `npx playwright test` for specs that import `@playwright/test`. Installs Playwright from `tests/acceptance/package.json` when missing.
 5. `--zap`: OWASP ZAP baseline (`ghcr.io/zaproxy/zaproxy:2.17.0`, unauthenticated spider + passive scan). Alerts become results; high risk = failed. Without docker: `"zap": {"status": "niet uitgevoerd"}` and exit 1, never a silent pass.
 6. Stops the app it started (admin `shutdown`, then its process group), unless `--keep-running`.
 
 Exit 0 = all passed; 1 = a test failed or ZAP was asked and did not run; 2 = could not run (tests.json says "niet uitgevoerd" with the reason). Needs the official Mendix CLI with the app's toolchain, a JDK (`JAVA_HOME`, else `/usr/libexec/java_home -v 21+`), Node 20+; docker for `--zap`. Logs of a failed run stay in the temporary folder it prints.
+
+## `tools/set-admin-password [app-dir]`
+Gives the built-in administrator (ProjectSecurity `adminPassword`; `MxAdmin` with password `1` in a new app) a random 32-character model password from `/dev/urandom` (8.5, NEN032). The value goes only into the model, through a temporary script (mode 600) that is deleted right away; it is never printed or written into the repo, prompts or commits. Each environment sets its own admin password at deploy. The builder runs it once at build (AGENTS.md); the tester's sign-in probe proves `1` no longer works.
 
 ## `tools/audit`
 Answers sampling questions over git and `docs/releases/`. Every subcommand has `--help` and `--json`.

@@ -26,7 +26,7 @@ rm -f "$tmp.log"
 # so NEN013 (b) fires both ways. Clean: exactly the tagged set, Patient marked identity ([PATIENT-IDENTITY]).
 mkdir -p "$tmp/checks"
 if [ "$variant" = clean ]; then
-  printf '# Dossier entities ([NEN7513]); change only by PR\nZorg.Patient identity\nZorg.Afspraak\nZorg.Notitie\nZorg.NotitieWeergave\n' >"$tmp/checks/dossier-entities.txt"
+  printf '# Dossier entities ([NEN7513]); change only by PR\nZorg.Patient identity\nZorg.Afspraak\nZorg.Notitie\nZorg.NotitieWeergave\nZorg.NoodtoegangAanvraag\n' >"$tmp/checks/dossier-entities.txt"
 else
   printf 'Zorg.Patient\nZorg.Notitie\n' >"$tmp/checks/dossier-entities.txt"
 fi
