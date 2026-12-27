@@ -153,15 +153,37 @@
 (create-published-rest-service! 'Zorg
   '(published-rest-service PRS_Zorg (location "rest/zorg/v1") (roles Zorg.Beheerder)
      (resource ping (operation get "" Zorg.PRS_Ping))))
+;; NEN035 silent: one patient per call ({bsn}), the treatment relation explicit in the XPath, entity access on, logged.
+(create-microflow! 'Zorg
+  '(microflow PRS_Patient_Get
+     (parameter bsn String)
+     (returns String)
+     (1 retrieve P (from Zorg.Patient) (where "[BSN = $bsn][Zorg.Patient_Behandelaar = '[%CurrentUser%]']") (first))
+     (2 call Zorg.SUB_Dossier_LogInzage (Patient "$P"))
+     (3 end "if $P = empty then '' else $P/Naam")))
+(transform! 'Zorg.PRS_Patient_Get (lambda (root) (with root 'applyEntityAccess #t)))
+(allow! 'Zorg.PRS_Patient_Get 'Zorg.Zorgverlener)
+(create-published-rest-service! 'Zorg
+  '(published-rest-service PRS_Patient (location "rest/patient/v1") (roles Zorg.Zorgverlener)
+     (resource patient (operation get "{bsn}" Zorg.PRS_Patient_Get))))
 ;; Secret constant without a default: set per environment.
 (create-constant! 'Zorg 'ApiKey 'String "")
 ;; The NEN 7513 log module (marked as from the Marketplace): users read it at most, so NEN026 stays silent.
 (create-module! 'NEN7513InzageLog)
 (add-domain! '(domain NEN7513InzageLog
-  (entities (InzageRegel (attributes (Wie String 200) (Wanneer DateTime) (Wat String 500))))))
+  (entities (InzageRegel (attributes (Wie String 200) (Wanneer DateTime) (Wat String 500)))
+            (InzageEvent (attributes (Tijdstip DateTime) (Identificator String 9) (IdentificatorWeergave String 20))))))
 (add-module-role! 'NEN7513InzageLog.Lezer "Leest de log (privacy officer).")
 (grant! 'NEN7513InzageLog.InzageRegel 'NEN7513InzageLog.Lezer 'read-only)
+(grant! 'NEN7513InzageLog.InzageEvent 'NEN7513InzageLog.Lezer 'read-only)
 (add-user-role! 'PrivacyOfficer '(System.User NEN7513InzageLog.Lezer))
+;; NEN034 silent: an own log page shows the masked identifier and the time, never Identificator.
+(create-page! 'Zorg
+  '(page Inzage_Overzicht (layout Atlas_Core.Atlas_Default) (title "Inzagelog")
+     (placeholder Main
+       (list-view eventList (database-source NEN7513InzageLog.InzageEvent)
+         (dynamic-text eventBsn "{1}" NEN7513InzageLog.InzageEvent.IdentificatorWeergave)))))
+(allow! 'Zorg.Inzage_Overzicht 'Zorg.Beheerder)
 (set-properties! (named 'NEN7513InzageLog (modules)) '((fromAppStore #t) (appStoreVersion "1.0.0")))
 ;; Consumed REST service over https with credentials from constants (NEN022 silent).
 (create-constant! 'Zorg 'LabGebruiker 'String "")

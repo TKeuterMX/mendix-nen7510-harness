@@ -116,6 +116,9 @@ EOF2
 printf '%-58s %s\n' TEST RESULT
 # --help on every tool
 for t in dossier evidence audit kwartaalrapport acceptance; do expect "$t --help" 0 "usage: tools/$t" -- "$P/tools/$t" --help; done
+expect "acceptance --const without Module.Name=value exits 2" 2 "verwacht Module.Naam=waarde" -- "$P/tools/acceptance" --serve --const NoDot=1
+expect "acceptance --const sets the constant in the overlay" 0 "transform! 'TestData.TestWachtwoord .*defaultValue \"t-1\"" -- \
+  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import acceptance as a; print(a.overlay_script({}, [], "", a.parse_consts(["TestData.TestWachtwoord=t-1"])))' "$P/tools/lib"
 
 # dossier
 expect "dossier writes the file" 0 "written docs/nen7510-ontwikkeldossier.md" -- "$P/tools/dossier"

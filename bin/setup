@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Install the NEN 7510 harness into a Mendix app project.
 #   bin/setup <project-dir>                      ask every choice (no defaults: each one is a decision)
-#   bin/setup <project-dir> --set key=value ...  non-interactive; missing choices are still asked (identity_entity=Module.Entity too)
+#   bin/setup <project-dir> --set key=value ...  non-interactive; missing choices are still asked (identity_entity=Module.Entity too;
+#                                                optional dossier_content=Module.E1,Module.E2: content entities a person classifies now)
 #   bin/setup <project-dir> --force              overwrite harness files that already exist
 # Writes keuzes.md (the recorded choices, audit evidence for NEN 7510 8.25), copies the template, and installs
 # the CI and tool adapter that match the choices. Bash 3.2 compatible (macOS).
@@ -28,6 +29,8 @@ hosting|Waar draait de app?|mendix-cloud=Mendix Cloud;private-cloud=Mendix on Ku
 vcs_ci|Waar staat de code en draait de CI?|github=GitHub met GitHub Actions;gitlab=GitLab met GitLab CI;azure-devops=Azure DevOps Pipelines;team-server=Alleen Mendix Team Server, geen CI (checks alleen lokaal: zwakker, review handmatig vastleggen)
 log_store|Waar bewaart u de NEN 7513-inzagelog?|app-entity=In de app (module NEN7513InzageLog, alleen toevoegen, niet wijzigbaar door gebruikers);advanced-audit-trail=Advanced Audit Trail (betaalde Mendix-add-on, onveranderbaar in Kafka/OpenSearch);siem=Doorsturen naar uw SIEM (module stuurt events door)
 idp|Hoe loggen medewerkers in?|entra-id=Microsoft Entra ID (OIDC);other-oidc=Andere OIDC-provider;saml=SAML-provider
+sso_by_agent|Bouwt de AI-agent de SSO-koppeling met die identiteitsprovider?|yes=Ja, volledig (OIDC SSO-module, rollen uit IdP-groepen);prepare=Voorbereiden: constanten zonder waarde, docs/integrations.md en de stappen; een mens rondt de koppeling met de IdP af;no=Nee, lokale accounts (met reden in docs/decisions)
+rest_auth_patient_data|Hoe authenticeren gepubliceerde services (REST, OData) die patiëntgegevens leveren?|oauth=OAuth 2.0 / OIDC client credentials;mtls=Mutual TLS met UZI- of PKIoverheid-certificaten;basic-over-tls-with-reason=HTTP Basic met het eigen account, alleen via TLS, met reden in docs/decisions (zwakker);none=Geen gepubliceerde services met patiëntgegevens
 anonymous|Mag de app anoniem (zonder inloggen) gebruikt worden?|no=Nee;yes=Ja, met reden in docs/decisions (bijv. publiek informatieportaal zonder patiëntdata)
 review|Wie doet de eerste review van elke pull request?|claude-code-action=Claude Code GitHub Action (/code-review en /security-review);copilot-review=GitHub Copilot code review;human-only=Alleen mensen (twee reviewers bij tier critical)
 qsm|Gebruikt u QSM (betaalde Mendix-add-on, Sigrid) voor kwaliteit en o.a. OWASP Top 10-risico'"'"'s?|no=Nee;yes=Ja, als extra stap naast checks/check.sh
@@ -71,6 +74,17 @@ if [ -z "$IDENTITY" ] && [ -t 0 ]; then
 fi
 [ -n "$IDENTITY" ] || { echo "missing choice identity_entity (pass --set identity_entity=<Module.Entity>, e.g. Zorg.Patient)" >&2; exit 2; }
 printf '%s' "$IDENTITY" | grep -Eq '^[A-Za-z][A-Za-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*$' || { echo "invalid value identity_entity=$IDENTITY (expected Module.Entity)" >&2; exit 2; }
+# Optional: dossier content entities a person classifies now (comma-separated Module.Entity), so the agent need not
+# park NEN013 for them. Not given: they are classified later via docs/open-besluiten.md.
+CONTENT="$(value_of dossier_content | tr ',' ' ')"
+if [ -z "$(value_of dossier_content)" ] && [ -t 0 ]; then
+  printf '\nDossierinhoud-entiteiten die u nu al classificeert (Module.Entiteit, komma-gescheiden; leeg = later via docs/open-besluiten.md): '
+  read -r CONTENT; CONTENT="$(printf '%s' "$CONTENT" | tr ',' ' ')"
+fi
+for c in $CONTENT; do
+  printf '%s' "$c" | grep -Eq '^[A-Za-z][A-Za-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*$' || { echo "invalid value dossier_content: $c (expected Module.Entity)" >&2; exit 2; }
+  [ "$c" != "$IDENTITY" ] || { echo "invalid value dossier_content: $c is the identity entity" >&2; exit 2; }
+done
 ROWS=""; ENV=""
 while IFS= read -r line <&3; do
   [ -z "$line" ] && continue
@@ -86,6 +100,9 @@ get() { echo "$ENV" | sed -n "s/^$1=//p"; }
 ROWS="$ROWS| Welke entiteit is de patiënt-identiteitsentiteit (alleen naam, BSN, geboortedatum)? | \`$IDENTITY\` | Mag gelezen worden onder een XPath op de behandelrelatie; dossierinhoud niet (NEN033). In checks/dossier-entities.txt | $WHO | $TODAY |
 "; ENV="${ENV}identity_entity=$IDENTITY
 "
+if [ -n "$CONTENT" ]; then ROWS="$ROWS| Welke entiteiten zijn dossierinhoud (al geclassificeerd bij setup)? | \`$(echo $CONTENT | tr ' ' ',')\` | Geen leesrecht voor gebruikersrollen; tonen via kopieën uit een [DOSSIER-VIEW]-microflow (NEN033). In checks/dossier-entities.txt | $WHO | $TODAY |
+"; ENV="${ENV}dossier_content=$(echo $CONTENT | tr ' ' ',')
+"; fi
 
 copy() { # src dst
   if [ -e "$2" ] && [ $FORCE -eq 0 ]; then echo "  kept     ${2#$PROJECT/}"; return; fi
@@ -123,6 +140,10 @@ elif grep -Eq '^[^#[:space:]]+[[:space:]]+identity' "$DE"; then
 else
   printf '%s identity\n' "$IDENTITY" >> "$DE"; echo "  updated  checks/dossier-entities.txt (+ $IDENTITY identity)"
 fi
+for c in $CONTENT; do
+  if grep -Eq "^$c([[:space:]]|\$)" "$DE"; then echo "  kept     checks/dossier-entities.txt ($c already listed)"
+  else printf '# Content entity classified at setup on %s by %s:\n%s\n' "$TODAY" "$WHO" "$c" >> "$DE"; echo "  updated  checks/dossier-entities.txt (+ $c)"; fi
+done
 mkdir -p "$PROJECT/vendor/modules"; copy "$HARNESS/modules/NEN7513InzageLog.mpk" "$PROJECT/vendor/modules/NEN7513InzageLog.mpk"
 CO="$PROJECT/CODEOWNERS"; [ "$(get vcs_ci)" = github ] && CO="$PROJECT/.github/CODEOWNERS"
 if [ ! -e "$CO" ] || [ $FORCE -eq 1 ]; then mkdir -p "$(dirname "$CO")"; cat > "$CO" <<EOF
@@ -171,6 +192,9 @@ $( [ "$(get vcs_ci)" = team-server ] && echo "- Geen CI: checks/check.sh draait 
 $( [ "$(get ai_tool)" != claude-code ] && { [ "$(get vcs_ci)" = team-server ] && echo "- $(get ai_tool) zonder CI: geen lokale hooks of deny-regels en geen pijplijn; alleen de pre-push hook (overslaanbaar). Overweeg CI." || echo "- $(get ai_tool): geen lokale hooks of deny-regels; de CI-pijplijn is de enige harde controle."; } )
 $( [ "$(get anonymous)" = yes ] && echo "- Anonieme toegang: leg in docs/decisions/ vast welke data anoniem bereikbaar is en waarom er geen patiëntdata bij zit." )
 $( [ "$(get qsm)" = yes ] && echo "- QSM: voeg de QSM-scan toe aan de releasestap en bewaar het rapport in de bewijsmap." )
+$( [ "$(get sso_by_agent)" = prepare ] && echo "- SSO voorbereid, niet actief: een mens rondt de koppeling met de IdP af (docs/integrations.md, sectie SSO); tot dan loggen gebruikers lokaal in." )
+$( [ "$(get sso_by_agent)" = no ] && echo "- Geen SSO: lokale accounts; leg de reden vast in docs/decisions/ (8.5) en plan de overstap." )
+$( [ "$(get rest_auth_patient_data)" = basic-over-tls-with-reason ] && echo "- Services met patiëntgegevens via HTTP Basic (zwakker dan OAuth of mTLS): reden in docs/decisions/, alleen via TLS, één patiënt per aanroep." )
 - Inzagelog: \`$(get log_store)\`. Bewaartermijn: een expliciet, juridisch getoetst besluit in beleid/logcontrole.md (geldt ook voor exports, back-ups en doorgestuurde logs); de standaard van de module is geen besluit. Wie de log controleert: ook daar.
 - Risicoanalyse van deze app: docs/risicoanalyse.md, voor de eerste release; het profiel en de release-eisen volgen daaruit.
 EOF

@@ -55,3 +55,8 @@ Each note names the failure it avoids.
 - `mendix script repl` works as a test driver (each result ends with `step N |`; `MX_<Module>_<Constant>` env vars set constants). Scheduled events do not run locally: start them with `run-microflow!`.
 - While any session has the app open, opening a copy in another folder is refused: the lock follows the app, not the path.
 - `(where "...")` nested inside `(from ...)` in a retrieve step is dropped silently; make it a sibling: `(retrieve X (from E) (where "...") (first))` (2026-12-23).
+
+## App lock and copies (2026-12-27, CLI 0.9.0-beta)
+- A process that opens an app writes `<App>.mpr.lock` (JSON with `ProcessId`); a second process gets "The app at '...' is already open in another process (<pid>). Opening an app more than once is not supported". A copy of the folder that includes the `.lock` file is refused the same way; a copy without it opens fine (read-only checks: `checks/check.sh` does this). The lock file stays after the process ends; a stale pid does not block.
+- Constants: `(transform! 'Module.Const (lambda (r) (with r 'defaultValue "x")))` sets the default value (used by `tools/acceptance --const` on its throw-away copy).
+- Published REST operations: `(part service 'resources)` -> `(part resource 'operations)` with `path` and `microflow`; the HTTP method is not exposed as `httpMethod`/`method` (use `service-view`). Microflow retrieves: `Microflows$DatabaseRetrieveSource` `entity`, `xPathConstraint`, `range` -> `singleObject`. Page attribute bindings: `(descendants page 'DomainModels$AttributeRef)` -> `attribute`.

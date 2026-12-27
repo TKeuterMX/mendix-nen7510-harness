@@ -3,11 +3,20 @@
   stop-lib.py pending <open-besluiten.md>   check output on stdin. Exit 0 when at least one error was parsed and every
                                             error is a human decision (NEN013, EXC001, EXC002) with an exact row
                                             (rule and location cells) in the table; else print the open ones, exit 1.
-  stop-lib.py tester <transcript> <report>  exit 0 when the transcript holds an Agent/Task call with subagent_type
-                                            "tester" whose result contains "tester-report-sha256: <sha256 of report>":
-                                            the tool result, or (background agent) the hand-back message or task
-                                            notification Claude Code queues for that agent. A builder cannot forge
-                                            those, so the report must come from the tester.
+  stop-lib.py digest                        check output on stdin; prints what the agent must read first: the summary,
+                                            then every error, then the warnings, at most 40 lines.
+  stop-lib.py tester <transcript> <report> [<after-line>]
+                                            what the transcript says about the independent tester, as key=value lines:
+                                            state=ok|running|finished|none, calls=<n>, id=<tool_use id>, why=<text>.
+      ok        an Agent/Task call with subagent_type "tester" whose result contains "tester-report-sha256: <sha256 of
+                report>": the tool result, or (background agent) the hand-back message or task notification Claude
+                Code queues for that agent. A builder cannot forge those, so the report must come from the tester.
+      running   no ok, and a tester call made after the latest model change (after the last model-writing tool call in
+                the transcript and after line <after-line>, which the hook records when it sees the model signature
+                change) was launched in the background and has no result, hand-back or notification yet.
+      finished  no ok, tester calls ran but none returned this report's hash.
+      none      no tester call (after the latest model change, for "running") at all.
+    Exit 0 for ok, 3 for running, 1 otherwise.
 """
 import hashlib
 import json
@@ -53,18 +62,12 @@ def pending(path):
     return 1 if open_ else 0
 
 
-def walk(o):
-    if isinstance(o, dict):
-        yield o
-        for v in o.values():
-            yield from walk(v)
-    elif isinstance(o, list):
-        for v in o:
-            yield from walk(v)
-
-
 AGENT_MSG = re.compile(r'^\s*<agent-message from="([^"]+)">')
 TASK_NOTE = re.compile(r"<tool-use-id>([^<]+)</tool-use-id>")
+# Tool calls that write the model. A change made another way is caught by the model signature the hook records at
+# each stop (<after-line>); see docs/CONTRACTS.md for the limit.
+MODEL_BASH = re.compile(r"\bmendix\s+(script\s+run|app\s+(create|update|upgrade|convert)|module|import)|set-admin-password")
+MODEL_PATH = re.compile(r"\.mpr$|(^|/)mprcontents(/|$)")
 
 
 def harness_texts(e):
@@ -76,57 +79,136 @@ def harness_texts(e):
         yield att["prompt"]
 
 
-def tester(transcript, report):
+def top_content(e, role):
+    """Top-level content blocks of a real assistant or user turn. Blocks nested in tool inputs, tool results or
+    subagent progress entries are never read, so a builder cannot plant a tool_use or tool_result inside them."""
+    if e.get("type") != role:
+        return []
+    m = e.get("message")
+    c = m.get("content") if isinstance(m, dict) else None
+    return [d for d in c if isinstance(d, dict)] if isinstance(c, list) else []
+
+
+def writes_model(block):
+    name, inp = block.get("name") or "", block.get("input") or {}
+    if not isinstance(inp, dict):
+        return False
+    if "mendix" in name and name.endswith("apply"):
+        return True
+    if name == "Bash":
+        return bool(MODEL_BASH.search(str(inp.get("command", ""))))
+    if name in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+        return bool(MODEL_PATH.search(str(inp.get("file_path") or inp.get("notebook_path") or "")))
+    return False
+
+
+def tester(transcript, report, after_line=0):
     """The tester's reply reaches the transcript in one of three forms: the Agent tool result (foreground agent), the
     tool-use result's hand-back report, or, for a background agent, a hand-back message (<agent-message from="id">)
     or task notification (<tool-use-id>) that Claude Code queues later. All three are written by Claude Code, not by
     the builder; text the builder writes itself (assistant turns, tool inputs such as SendMessage) never counts."""
-    sha = hashlib.sha256(open(report, "rb").read()).hexdigest()
-    want = "tester-report-sha256: " + sha
-    ids, agents, texts = set(), set(), []   # tester tool_use ids, tester agent ids, (kind, key, text)
-    for line in open(transcript, encoding="utf-8", errors="replace"):
+    try:
+        want = "tester-report-sha256: " + hashlib.sha256(open(report, "rb").read()).hexdigest()
+    except OSError:
+        want = None
+    calls = {}           # tester tool_use id -> {"line", "async", "agent", "done"}
+    agents = {}          # agent id -> tool_use id
+    texts = []           # (kind, key, text): kind "tool" keyed by tool_use id, "agent" by agent id
+    last_write = -1
+    for n, line in enumerate(open(transcript, encoding="utf-8", errors="replace")):
         try:
             e = json.loads(line)
         except ValueError:
             continue
         if not isinstance(e, dict):
             continue
+        for d in top_content(e, "assistant"):
+            if d.get("type") != "tool_use":
+                continue
+            if d.get("name") in ("Agent", "Task") and (d.get("input") or {}).get("subagent_type") == "tester":
+                calls[d.get("id")] = {"line": n, "async": False, "agent": None, "done": False}
+            elif writes_model(d):
+                last_write = n
         tur = e.get("toolUseResult") if isinstance(e.get("toolUseResult"), dict) else {}
-        for d in walk(e.get("message") or e):
-            if d.get("type") == "tool_use" and d.get("name") in ("Agent", "Task") and \
-                    (d.get("input") or {}).get("subagent_type") == "tester":
-                ids.add(d.get("id"))
-            elif d.get("type") == "tool_result" and d.get("tool_use_id"):
-                tid = d["tool_use_id"]
-                texts.append(("tool", tid, json.dumps(d.get("content"), ensure_ascii=False)))
+        for d in top_content(e, "user"):
+            if d.get("type") != "tool_result" or not d.get("tool_use_id"):
+                continue
+            tid = d["tool_use_id"]
+            texts.append(("tool", tid, json.dumps(d.get("content"), ensure_ascii=False)))
+            hb = tur.get("handbackReport")
+            if isinstance(hb, dict) and isinstance(hb.get("text"), str):
+                texts.append(("tool", tid, hb["text"]))
+            if tid in calls:
+                c = calls[tid]
                 if tur.get("agentId"):
-                    texts.append(("agent-of", tid, tur["agentId"]))
-                hb = tur.get("handbackReport")
-                if isinstance(hb, dict) and isinstance(hb.get("text"), str):
-                    texts.append(("tool", tid, hb["text"]))
+                    c["agent"] = tur["agentId"]
+                    agents[tur["agentId"]] = tid
+                if tur.get("status") == "async_launched" or tur.get("isAsync") is True:
+                    c["async"] = True
+                else:
+                    c["done"] = True   # a foreground result is the tester's final reply
         for t in harness_texts(e):
             m = AGENT_MSG.match(t)
             if m:
                 texts.append(("agent", m.group(1), t))
+                if m.group(1) in agents:
+                    calls[agents[m.group(1)]]["done"] = True
             # Only the first <tool-use-id>: Claude Code writes it before the <summary>, and a background Bash
             # notification's summary is the builder's own command description (a forged id there must not count).
             m2 = TASK_NOTE.search(t)
             if m2 and t.lstrip().startswith("<task-notification>"):
-                texts.append(("tool", m2.group(1).strip(), t))
-    for kind, key, val in texts:
-        if kind == "agent-of" and key in ids:
-            agents.add(val)
-    for kind, key, val in texts:
-        if want in val and ((kind == "tool" and key in ids) or (kind == "agent" and key in agents)):
-            return 0
-    print("no tester result with %s (%d tester call(s) found)" % (want, len(ids)))
+                tid = m2.group(1).strip()
+                texts.append(("tool", tid, t))
+                if tid in calls:
+                    calls[tid]["done"] = True
+    if want:
+        for kind, key, val in texts:
+            if want in val and ((kind == "tool" and key in calls) or (kind == "agent" and key in agents)):
+                print("state=ok\ncalls=%d" % len(calls))
+                return 0
+    since = max(last_write, after_line - 1)
+    running = [i for i, c in calls.items() if c["async"] and not c["done"] and c["line"] > since]
+    if running:
+        print("state=running\ncalls=%d\nid=%s" % (len(calls), running[-1]))
+        return 3
+    finished = [i for i, c in calls.items() if c["done"]]
+    state = "finished" if finished else "none"
+    if not want:
+        why = "no docs/verify/report.md"
+    else:
+        why = "no tester result with %s" % want
+    stale = [i for i, c in calls.items() if c["async"] and not c["done"] and c["line"] <= since]
+    if stale:
+        why += "; %d background tester call(s) still running were started before the latest model change" % len(stale)
+    print("state=%s\ncalls=%d\nwhy=%s (%d tester call(s) found, %d finished)" % (state, len(calls), why, len(calls),
+                                                                             len(finished)))
     return 1
+
+
+FINDING = re.compile(r"^[A-Z]+[0-9]+ (error|warning|excepted)")
+
+
+def digest(text):
+    """Errors first, so a long warning list never hides them (the hook shows the first 40 lines)."""
+    lines = text.splitlines()
+    head = [l for l in lines if l.startswith("summary:") or l.startswith("check.sh:")]
+    errors = [l for l in lines if re.match(r"^[A-Z]+[0-9]+ error ", l)]
+    warns = [l for l in lines if re.match(r"^[A-Z]+[0-9]+ warning ", l)]
+    other = [l for l in lines if l.strip() and l not in head and not FINDING.match(l)
+             and not l.startswith(("timing:", "vuln scan:", "secret scan:"))]
+    out = head + errors + warns + other
+    if len(out) > 40:
+        out = out[:39] + ["... %d more lines (run checks/check.sh --fast)" % (len(out) - 39)]
+    print("\n".join(out))
+    return 0
 
 
 if __name__ == "__main__":
     if len(sys.argv) == 3 and sys.argv[1] == "pending":
         sys.exit(pending(sys.argv[2]))
-    if len(sys.argv) == 4 and sys.argv[1] == "tester":
-        sys.exit(tester(sys.argv[2], sys.argv[3]))
+    if len(sys.argv) in (4, 5) and sys.argv[1] == "tester":
+        sys.exit(tester(sys.argv[2], sys.argv[3], int(sys.argv[4]) if len(sys.argv) == 5 and sys.argv[4].isdigit() else 0))
+    if len(sys.argv) == 2 and sys.argv[1] == "digest":
+        sys.exit(digest(sys.stdin.read()))
     print(__doc__)
     sys.exit(2)

@@ -6,9 +6,9 @@ This app processes health data and falls under NEN 7510. The team's choices (AI 
 - Use the official Mendix CLI (`mendix`) for every model read, change, check, build and run, through its MCP tools `read` and `apply` or `mendix script run`. One platform-supported engine writes and checks the model, so what you write is what Studio Pro and MxBuild see. Load its skills first (`mendix skills list`); `mendix-security` and `mendix-review` matter most here.
 - Skills live in `.claude/skills/<name>/SKILL.md`. Claude Code loads them by name; with other tools, read the file the rule names.
 - Run `checks/check.sh` before you call work done. CI runs the harness's pinned copy of the same checks and blocks the merge on a failure, so passing it locally saves a round trip. It takes under two minutes. Security warnings from `mendix app check` alone do not block; the NEN rules do.
-- `checks/dossier-entities.txt` names the patient identity entity a person chose at setup (`<Module.Entity> identity`): build that entity with that name and mark it `[NEN7513] [PATIENT-IDENTITY]`. Other entities with patient data are classified by a person (below).
+- `checks/dossier-entities.txt` names the patient identity entity a person chose at setup (`<Module.Entity> identity`): build that entity with that name and mark it `[NEN7513] [PATIENT-IDENTITY]`. Other persistent entities with patient data are classified by a person (below), unless setup already listed them; non-persistent copies and input forms inherit the classification and are never parked.
 - A finding only a person may decide (whether an entity holds patient data, NEN013; a false positive or accepted risk) goes in `docs/open-besluiten.md`: rule, location, your proposal and reason. A person records the decision in `checks/dossier-entities.txt` or `checks/exceptions.tsv` (reason, owner, approver, expiry). You may not edit those files, and you may not remove a `[NEN7513]` tag to make a rule pass. Then stop and write in `DONE.md` which decisions are open ("wacht op besluit"); do not claim the work is done.
-- Do not test your own work: a separate tester runs the app and walks the changed flows (skill `verify`; in Claude Code the `tester` agent, with other tools a fresh session that follows `.claude/agents/tester.md`). Its report `docs/verify/report.md` counts only for the model it tested.
+- Do not test your own work: a separate tester runs the app and walks the changed flows (skill `verify`; in Claude Code the `tester` agent, with other tools a fresh session that follows `.claude/agents/tester.md`). Start it in the foreground (`run_in_background: false`) and wait for its reply; do not end your turn while it runs. Its report `docs/verify/report.md` counts only for the model it tested.
 
 ## Rules, and why
 - Keep patient data out of prompts, context, files and commits. Use the `test-data` skill for synthetic patients. Real data in a prompt leaves the organisation (5.34, 8.12), and real data in test breaks 8.33.
@@ -25,8 +25,16 @@ This app processes health data and falls under NEN 7510. The team's choices (AI 
 - One intent per branch, small commits, and the trailer `Assisted-by: <tool> <model>` on commits you wrote. Reviewers need small, traceable changes (8.32).
 - Changes to security, access rules, logging or integrations are tier *critical* in `REVIEW.md`: propose a plan and wait for approval before you change the model.
 - Never drop or weaken a feature the spec asks for to make a check pass. Build the compliant variant (the skills show how); if you cannot, keep the feature, record the open finding in `DONE.md` and ask a person for an exception. A check that passes because the feature is gone is a failure.
-- If the tester could not run the app and walk the flow (verify skill), or the Stop hook gave up after three tries, write that in `DONE.md` as "not verified" with the reason; never report a flow as working that you did not see work.
+- If the tester ran but could not run some checks (`partial`) or the app (`blocked`), or the Stop hook gave up on the checks after three tries, write that in `DONE.md` as "not verified" with the reason; never report a flow as working that you did not see work. "Not verified" never replaces a tester run: without any tester report for the current model the Stop hook keeps sending you back.
 - People merge to main and deploy. You prepare the pull request.
+
+## Mendix CLI forms that cost earlier runs several tries (CLI 0.9.0-beta)
+- An association from your entity to `Administration.Account` (or `System.User`) is one-to-many, owned by your entity: `(Zorgverlener_Account Zorg.Zorgverlener Administration.Account)`. `one-to-one` is refused (MML5008: it would write to the Administration module). "One account per person" is a rule you enforce in the save microflow.
+- `goto` is not a step but an option on the step before the jump target: `(5 change-list Resultaat set "$Alle" (goto 8)) ... (8 merge)`. A step that would fall through into a branch target needs `(goto <n>)` or a `(n merge)` in between.
+- Step labels are whole numbers or identifiers: `5b`, `3b` and `9.5` are refused (MML1001); renumber or use `l5a`.
+- Manageable roles of a user role: `(transform! role (lambda (r) (with r 'manageableRoles '(Zorgverlener))))` with plain user role names (the MML5002 message asks for qualified names, but this form is the one that works; `set-properties!` and `set-manageable-roles!` fail). Recipe for an account manager: skill `user-lifecycle`.
+- Page URL: `(transform! 'Zorg.Patient_Zoeken (lambda (r) (with r 'url "patienten")))`; there is no `set-page-url!`.
+- A changed step is replaced with `remove-step!` + `insert-step!` (MML5009), not edited in place.
 
 ## New work
 Start from `docs/intent.md` (what and why). Once a person accepts it, write `docs/spec.md` with the `intent-spec` skill. The spec carries the security, privacy and NEN 7513 sections that the acceptance tests are built from.

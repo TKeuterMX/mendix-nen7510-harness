@@ -66,6 +66,21 @@ tool_error=0
 incomplete() { tool_error=1; printf '%s|%s\n' "$1" "$(printf '%s' "$2" | tr '\n|' '  ' | cut -c1-200)" >>"$work/incomplete.txt"; }
 t0=$(date +%s)
 
+# The CLI refuses an app that another process holds open ("already open in another process"; the agent's own MCP
+# session does that). The checks are read-only, so they then run on a copy of the saved model (without the .lock file).
+lock_note=""
+use_copy() {
+  [ -z "$lock_note" ] || return 0
+  rsync -a --exclude '*.lock' --exclude deployment --exclude .git --exclude node_modules --exclude theme-cache \
+    --exclude .nen7510-cache --exclude .mendix-cache --exclude tests --exclude docs "$(dirname "$mpr")/" "$work/model/" 2>/dev/null \
+    || { incomplete "model copy" "the app is open in another process and copying it failed"; return 1; }
+  mpr="$work/model/$(basename "$mpr")"
+  lock_note="the app was open in another process; checked a copy of the saved model"
+  echo "check.sh: $lock_note" >&2
+}
+lockpid=$(sed -n 's/.*"ProcessId":\([0-9][0-9]*\).*/\1/p' "$mpr.lock" 2>/dev/null)
+[ -n "$lockpid" ] && kill -0 "$lockpid" 2>/dev/null && use_copy
+
 # a. mendix app check
 flags="--enable-security-recommendations -w"
 [ "$fast" = 1 ] || flags="$flags -b"
@@ -75,6 +90,12 @@ baseline=""
 "$mendix" app check "$mpr" $flags $baseline --read-only-cache --sarif "$work/appcheck.sarif" --fail-on error \
   >"$work/appcheck.txt" 2>&1
 rc=$?
+if [ "$rc" -gt 1 ] && grep -q "already open in another process" "$work/appcheck.txt" && use_copy; then
+  # shellcheck disable=SC2086
+  "$mendix" app check "$mpr" $flags $baseline --read-only-cache --sarif "$work/appcheck.sarif" --fail-on error \
+    >"$work/appcheck.txt" 2>&1
+  rc=$?
+fi
 if [ "$rc" -gt 1 ]; then
   echo "check.sh: mendix app check failed (exit $rc):" >&2; tail -5 "$work/appcheck.txt" >&2
   incomplete "app check" "exit $rc: $(grep -v '^[[:space:]]*$' "$work/appcheck.txt" | tail -1)"
@@ -90,7 +111,7 @@ run_rules() { # $1 = output file, rest = rule files
   { echo '(import (scheme base) (scheme char) (mendix))'
     cat "$rules_dir/_lib.scm" "$@"
     echo '(show (string-append "#modules|" (string-join (map nen-str (nen-module-names)) " ")))'
-    echo '(show (string-append "#dossier|" (string-join (map nen-str (nen-dossier-names)) " ")))'
+    echo '(show (string-append "#dossier|" (string-join (map nen-str (nen-dossier-persistent-names)) " ")))'
     echo '(show (string-append "#identity|" (string-join (map nen-str (nen-identity-names)) " ")))'
     echo "(for-each show (append$calls))"
     echo '"nen-rules-done"'
@@ -161,6 +182,7 @@ set -- "$work" --root "$root" --mode "$mode"
 [ -n "$json" ] && set -- "$@" --json "$json"
 python3 -I "$here/report.py" "$@"
 rc=$?
+[ -n "$lock_note" ] && echo "note: $lock_note"
 echo "vuln scan: $vuln_note"
 echo "secret scan: $secrets_note"
 echo "timing: app check $((t1 - t0))s, NEN rules $((t2 - t1))s, BSN scan $((t3 - t2))s, vuln scan $((t4 - t3))s, secret scan $((t5 - t4))s, total $((t5 - t0))s$([ "$fast" = 1 ] && echo ' (--fast)')"

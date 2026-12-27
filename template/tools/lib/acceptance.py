@@ -18,6 +18,9 @@ What it does, in order:
  6. optional --zap: OWASP ZAP baseline (docker) against the running app; alerts become results (high = failed);
  7. writes tests.json (docs/releases/_current/tests.json or --out) and stops the app it started.
 
+--const Module.Name=value (repeatable) sets a constant in the throw-away copy (and MX_Module_Name for the runtime), so a
+tester can give a test password or shorten a time limit without changing the model.
+
 --serve (for the tester agent, skill verify): steps 1-4 only, with users.json and seed.scm from --dir (default
 tests/verify), then leaves the app running and writes .nen7510-cache/verify-run.json (url, users, a password file
 outside the repo, pid, admin port). `tools/acceptance --stop` shuts that app down again.
@@ -134,9 +137,22 @@ def load_users(tdir):
     return data, users
 
 
-def overlay_script(data, users, seed):
+def parse_consts(items):
+    """--const Module.Name=value (repeatable) -> [(name, value)]. Values are test values for the throw-away copy."""
+    out = []
+    for it in items or []:
+        name, sep, value = it.partition("=")
+        if not sep or not re.match(r"^[A-Za-z][A-Za-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*$", name):
+            raise Stop("--const %r: verwacht Module.Naam=waarde" % it)
+        out.append((name, value))
+    return out
+
+
+def overlay_script(data, users, seed, consts=()):
     entity = data.get("entity", "Administration.Account")
     L = [PREAMBLE, "(set-demo-users! #t)"]
+    for name, value in consts:   # only in the throw-away copy; also passed to the runtime as MX_<Module>_<Name>
+        L.append("(transform! '%s (lambda (r) (with r 'defaultValue %s)))" % (name, scheme_str(value)))
     for u in users:
         roles = " ".join(u["roles"])
         L.append("(add-demo-user! %s 'generate '%s '(%s))" % (scheme_str(u["name"]), entity, roles))
@@ -185,6 +201,7 @@ class Runtime:
         self.dir, self.port, self.admin_port, self.logfile = pkg_dir, port, admin_port, logfile
         self.admin_pass = secrets.token_urlsafe(24)
         self.proc = None
+        self.extra_env = {}
         self.url = "http://localhost:%d/" % port
 
     def start(self):
@@ -192,6 +209,7 @@ class Runtime:
         env.update({"JAVA_HOME": java_home(), "RUNTIME_HTTP_PORT": str(self.port), "ADMIN_PORT": str(self.admin_port),
                     "ADMIN_ADMINPASSWORD": self.admin_pass, "M2EE_ADMIN_PASS": self.admin_pass,
                     "RUNTIME_PARAMS_APPLICATIONROOTURL": self.url, "RUNTIME_DEBUGGER_PASSWORD": ""})
+        env.update(self.extra_env)
         out = open(self.logfile, "ab")
         self.proc = subprocess.Popen([os.path.join(self.dir, "bin", "start")], cwd=self.dir, env=env, stdout=out,
                                      stderr=subprocess.STDOUT, start_new_session=True)
@@ -249,7 +267,10 @@ def prepare_and_start(a, mpr, mx, tdir, data, users, passwords, work, logfile):
     seed_path = os.path.join(tdir, "seed.scm")
     seed = open(seed_path, encoding="utf-8").read() if os.path.isfile(seed_path) else ""
     ov = os.path.join(work, "overlay.scm")
-    open(ov, "w", encoding="utf-8").write(overlay_script(data, users, seed))
+    consts = parse_consts(getattr(a, "const", None))
+    open(ov, "w", encoding="utf-8").write(overlay_script(data, users, seed, consts))
+    if consts:
+        log("constanten in de kopie: %s" % ", ".join(n for n, _ in consts))
     env = dict(os.environ, DENO_NO_UPDATE_CHECK="1", JAVA_HOME=java_home())
     log("overlay: %d testgebruiker(s)%s (mendix script run)" % (len(users), " + seed.scm" if seed else ""))
     p = subprocess.run([mx, "script", "run", cmpr, ov, "--value"], env=env, capture_output=True, text=True, timeout=600)
@@ -272,6 +293,7 @@ def prepare_and_start(a, mpr, mx, tdir, data, users, passwords, work, logfile):
     if a.admin_port and not port_free(admin_port):
         raise Stop("admin-poort %d is bezet" % admin_port)
     rt = Runtime(rdir, port, admin_port, os.path.join(work, "runtime.log"))
+    rt.extra_env = {"MX_" + n.replace(".", "_"): v for n, v in consts}
     log("starten op %s" % rt.url)
     rt.start()
     try:
@@ -517,7 +539,15 @@ def main(argv=None):
                     "specs, leave it running; details in .nen7510-cache/verify-run.json")
     ap.add_argument("--dir", help="folder with users.json and seed.scm for --serve (default tests/verify)")
     ap.add_argument("--stop", action="store_true", help="stop the app that --serve started")
+    ap.add_argument("--const", action="append", default=[], metavar="Module.Name=value",
+                    help="set a constant in the throw-away copy (repeatable), e.g. --const TestData.TestWachtwoord=x; "
+                         "also passed to the runtime as MX_Module_Name. Test values only, never a real secret")
     a = ap.parse_args(argv)
+    try:
+        parse_consts(a.const)
+    except Stop as e:
+        print("acceptance: %s" % e, file=sys.stderr)
+        return 2
 
     root = os.path.abspath(a.app) if a.app else nl.project_root()
     state = os.path.join(root, ".nen7510-cache", "verify-run.json")

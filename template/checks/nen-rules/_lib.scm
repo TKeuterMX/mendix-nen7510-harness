@@ -84,6 +84,11 @@
 ;; Qualified names (symbols) of every dossier entity in the app's modules.
 (define (nen-dossier-names)
   (map qualified-name (nen-filter nen-dossier? (nen-app-entities))))
+;; The persistent ones: the set checks/dossier-entities.txt must equal (NEN013, "#dossier|..."). A non-persistent
+;; [NEN7513] entity (a [DOSSIER-VIEW] copy, an input form) inherits the classification of the data it carries, so a
+;; person does not classify it; the dossier rules still apply to it. (persistence test: nen-persistent?, below)
+(define (nen-dossier-persistent-names)
+  (map qualified-name (nen-filter (lambda (e) (and (nen-dossier? e) (nen-persistent? e))) (nen-app-entities))))
 
 (define (nen-dossier-name? name names) (if (memq name names) #t #f))
 

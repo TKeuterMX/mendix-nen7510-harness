@@ -7,7 +7,8 @@ optionally vuln.json (vuln-scan.py, full mode), secrets.json (secret-scan.py), t
 incomplete.txt (one "source|reason" line per part that could not run). From <app-root>/checks it reads:
   exceptions.tsv         accepted findings (docs/CONTRACTS.md): reported with excepted: true, they do not fail the run.
                          An expired row is an EXC001 error, a row with an empty field an EXC002 error; neither excepts.
-  dossier-entities.txt   must equal the set of [NEN7513]-tagged entities the rule run printed ("#dossier|..."):
+  dossier-entities.txt   must equal the set of persistent [NEN7513]-tagged entities the rule run printed ("#dossier|...";
+                         non-persistent copies and input forms inherit their classification and are not listed):
                          every difference is an NEN013 error. A line "<Entity> identity" marks the patient identity
                          entity; that set must equal the [PATIENT-IDENTITY]-marked entities ("#identity|...").
 Prints one line per finding: CODE severity Location: message (control X). Notes and info are left out.
@@ -15,9 +16,10 @@ Exit 0 = no error (excepted ones do not count), 1 = at least one error finding, 
 or a part could not run (incomplete.txt): then the summary says INCOMPLETE, never "0 errors", because the findings
 are partial and a count would read as a pass.
 """
-import datetime, json, os, sys
+import datetime, json, os, re, sys
 
 NEN_RULES_URI = "checks/nen-rules/"
+CW8437 = re.compile(r"The entity '([^']+)' has no access rule")
 EXC_FIELDS = ["rule", "target", "reason", "owner", "approved_by", "expires"]
 
 
@@ -112,8 +114,9 @@ def dossier_findings(root, tagged, identity=None):
         out.append(finding("NEN013", "error", e, "tagged [NEN7513] but not listed in %s: add it by PR" % rel,
                            "5.12/NEN 7513", "nen"))
     for e in sorted(listed - tagged):
-        out.append(finding("NEN013", "error", e, "listed in %s but not tagged [NEN7513]: put the tag back, or remove "
-                           "it from the list by PR (a removed tag switches the dossier rules off)" % rel,
+        out.append(finding("NEN013", "error", e, "listed in %s but not a persistent [NEN7513]-tagged entity: put the tag "
+                           "back, or remove it from the list by PR (a removed tag switches the dossier rules off; a "
+                           "non-persistent copy is never listed)" % rel,
                            "5.12/NEN 7513", "nen"))
     return out
 
@@ -228,6 +231,12 @@ def main(argv):
         b["loc"] = "%s:%d" % (b["file"], b["line"])
         b["source"] = "bsn"
     nen = nen + dossier_findings(root, tagged, identity)
+    content = (tagged or set()) - (identity or set())
+    for f in app:   # expected: dossier content entities get no access rule (NEN033); say so, so nobody adds one
+        m = CW8437.search(f["message"]) if f["code"] == "CW8437" else None
+        if m and m.group(1) in content:
+            f["message"] += (" [expected: dossier content entity without access rule (NEN033); do not add a rule, show "
+                             "copies from a [DOSSIER-VIEW] microflow]")
     order = {"error": 0, "warning": 1}
     for x in extra:
         x["loc"] = x.get("target") or "%s:%d" % (x["file"], x["line"])
@@ -240,7 +249,8 @@ def main(argv):
         f["excepted"] = False
     everything += exc_findings
     own += exc_findings
-    for f in everything:
+    rank = lambda f: (1 if f["excepted"] else 0, order.get(f["severity"], 2))
+    for f in sorted(everything, key=rank):   # errors first: a long warning list never hides them
         ctl = " (control %s)" % f["control"] if f["control"] else ""
         if f["excepted"]:
             x = f["exception"]

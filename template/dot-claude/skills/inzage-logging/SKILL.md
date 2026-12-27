@@ -10,10 +10,10 @@ NEN 7513 requires a record of every access to a patient's data: viewing, searchi
 Strict mode refuses XPath retrieves from the browser, but not reads by object id: a role with any read rule on an entity (also one with a treatment-relation XPath) can read its rows from the console (`mx.data.get({guid})`, the `/xas/` action `retrieve_by_ids`), and no page microflow runs, so nothing is logged. The proof's data-API test found this on all three reference apps (December 2026). So dossier content is never readable by a user role; pages show copies.
 
 1. Split the patient data. The **identity entity** (`Patient`: name, BSN, date of birth only) is marked `[NEN7513] [PATIENT-IDENTITY]` and keeps one read rule with the treatment-relation XPath (skill `access-model-zorg`). Every **content entity** (`Notitie`, `Uitslag`, `Afspraak`, `Meting` ...) is marked `[NEN7513]` and gets **no access rule for any user role** (NEN033 fails on any read rule, with or without XPath). Whether an entity is identity is a person's decision: propose it in `docs/open-besluiten.md`; a person adds the line `<Entity> identity` to `checks/dossier-entities.txt` (NEN013).
-2. For each content entity a page shows, add a **non-persistent view entity** (`NotitieWeergave`) with the attributes the page needs, marked `[NEN7513]`, read-only for the roles that view it.
+2. For each content entity a page shows, add a **non-persistent view entity** (`NotitieWeergave`) with the attributes the page needs, marked `[NEN7513]`, read-only for the roles that view it. A non-persistent copy or input object (an emergency-access request form) inherits the classification of the data it carries: it is not listed in `checks/dossier-entities.txt` and needs no NEN013 decision, so do not park it in `docs/open-besluiten.md`.
 3. A **data-source microflow** (`DS_Notitie_Patient`, parameter `Patient`, returns a list of `NotitieWeergave`), callable by the viewing roles, with entity access ON:
    - re-retrieves the patient by id (`[id = $Patient]`, first): entity access applies the treatment relation or emergency access, so an empty result means no access; return an empty list then;
-   - calls `NEN7513InzageLog.Log_Inzage` once for that patient (error handling Rollback, so no log means no data);
+   - calls `NEN7513InzageLog.Log_Inzage` once for that patient (error handling Rollback, so no log means no data); `Toelichting` names what was viewed ("Notities"), never the patient's name or BSN (those are in the identifier fields already);
    - calls a sub-microflow (`SUB_NotitieWeergave_Maak`) with **no user role and entity access off** that retrieves the content over the patient and copies it into view objects;
    - has `[DOSSIER-VIEW]` in its documentation. NEN012 accepts its sub-microflow only when the marked flow applies entity access, logs and returns a non-persistent entity.
 4. The page uses that microflow as its data source (list view, Data grid 2, or a data view on a `DossierWeergave` with associated copies). Never a database or XPath source on a `[NEN7513]` entity (NEN009).
@@ -61,10 +61,13 @@ If you cannot use the module, model the event yourself with these fields (NEN 75
 - `advanced-audit-trail`: the module commits the event object, and Advanced Audit Trail (paid Mendix add-on) keeps it unchangeable in Kafka/OpenSearch.
 - `siem`: the module forwards each event to the SIEM endpoint configured in constants (no default values).
 
-## The patient's right to know
-Build the overview "wie heeft mijn dossier ingezien" for the privacy officer, filtered per patient, so the organisation can answer a patient's request.
+## The patient's right to know, and log review
+Use the module's own pages; do not build a log overview yourself:
+- `NEN7513InzageLog.Dossier_Overview`: "wie heeft dit dossier ingezien", searched per patient identifier and period, for the patient's request (privacy officer, module role `Reviewer`).
+- `NEN7513InzageLog.Logcontrole_Overview`: samples and reviews for log control (8.16; module roles `Reviewer`, `Auditor`).
+Put them in the privacy officer's navigation. If the spec demands an own page (other URL or layout), it shows `IdentificatorWeergave` (masked, `****1234`) and `Tijdstip`, never `Identificator` (the full BSN), and it opens with a filter (patient identifier and period) instead of listing every event. A page outside the module that shows `InzageEvent.Identificator` is an NEN034 error: a full-BSN list of everyone's viewings is itself a new store of patient data that nobody needs.
 
 ## Done when
-- Rules NEN009, NEN010, NEN012 and NEN033 pass.
+- Rules NEN009, NEN010, NEN012, NEN033 and NEN034 pass.
 - The verify walk shows a new log entry after opening a patient, and one for a search; reading an own patient's content entity by guid from the console (`mx.data.get`) is refused.
 - `beleid/logcontrole.md` names who samples the log and how often (8.16): logging alone does not satisfy NEN 7513.

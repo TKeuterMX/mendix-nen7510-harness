@@ -131,6 +131,7 @@
      (2 end)))
 (allow! 'Zorg.ACT_Afspraak_Patient 'Zorg.Zorgverlener)
 ;; NEN018: a published REST operation whose microflow retrieves Patient without entity access.
+;; Also NEN035: no {parameter} and a list of Patient (bulk), and no treatment-relation XPath.
 (create-microflow! 'Zorg
   '(microflow PRS_Patienten
      (returns (list Zorg.Patient))
@@ -175,10 +176,19 @@
 ;; NEN026: the log module (marked as a Marketplace module) lets a user role create and change log records.
 (create-module! 'NEN7513InzageLog)
 (add-domain! '(domain NEN7513InzageLog
-  (entities (InzageRegel (attributes (Wie String 200) (Wanneer DateTime) (Wat String 500))))))
+  (entities (InzageRegel (attributes (Wie String 200) (Wanneer DateTime) (Wat String 500)))
+            (InzageEvent (attributes (Tijdstip DateTime) (Identificator String 9) (IdentificatorWeergave String 20))))))
 (add-module-role! 'NEN7513InzageLog.Gebruiker "Leest en schrijft de log.")
 (grant! 'NEN7513InzageLog.InzageRegel 'NEN7513InzageLog.Gebruiker 'read-write 'create-anywhere)
+(grant! 'NEN7513InzageLog.InzageEvent 'NEN7513InzageLog.Gebruiker 'read-only)
 (add-user-role! 'Logbeheer '(System.User NEN7513InzageLog.Gebruiker))
+;; NEN034: an own log overview outside the module that lists the full patient identifier of every logged view.
+(create-page! 'Zorg
+  '(page Inzage_Overzicht (layout Atlas_Core.Atlas_Default) (title "Inzagelog")
+     (placeholder Main
+       (list-view eventList (database-source NEN7513InzageLog.InzageEvent)
+         (dynamic-text eventBsn "{1}" NEN7513InzageLog.InzageEvent.Identificator)))))
+(allow! 'Zorg.Inzage_Overzicht 'Zorg.Beheerder)
 ;; NEN021: a TestData module whose module role a user role holds.
 (create-module! 'TestData)
 (add-module-role! 'TestData.Seeder "Maakt testpatienten.")

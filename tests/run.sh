@@ -8,7 +8,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/.." && pwd)
 check="$repo/template/checks/check.sh"
 rules="NEN001 NEN002 NEN003 NEN004 NEN005 NEN006 NEN007 NEN008 NEN009 NEN010 NEN011 NEN012 NEN013 NEN014 NEN015 NEN016
- NEN017 NEN018 NEN019 NEN020 NEN021 NEN022 NEN024 NEN026 NEN031 NEN032 NEN033"
+ NEN017 NEN018 NEN019 NEN020 NEN021 NEN022 NEN024 NEN026 NEN031 NEN032 NEN033 NEN034 NEN035"
 fail=0
 now() { python3 -c 'import time; print(time.time())'; }
 secs() { python3 -c "print('%.1fs' % ($2 - $1))"; }
@@ -47,6 +47,23 @@ if python3 -c "import json,sys; d=json.load(open(sys.argv[1])); r=[x for x in d[
 then row "SARIF holds app check + NEN run" PASS "$(python3 -c "import json,sys; print(len(json.load(open(sys.argv[1]))['runs']), 'runs')" "$out/defects-full.sarif")"
 else row "SARIF holds app check + NEN run" FAIL "$out/defects-full.sarif"; fi
 
+# v0.3.3: errors are printed before warnings; CW8437 on a dossier content entity says it is expected (NEN033).
+last_err=$(grep -nE '^[A-Z]+[0-9]+ error ' "$out/defects-full.txt" | tail -1 | cut -d: -f1)
+first_warn=$(grep -nE '^[A-Z]+[0-9]+ warning ' "$out/defects-full.txt" | head -1 | cut -d: -f1)
+if [ -n "$last_err" ] && [ -n "$first_warn" ] && [ "$last_err" -lt "$first_warn" ]; then row "errors printed before warnings" PASS "last error line $last_err, first warning $first_warn"
+else row "errors printed before warnings" FAIL "last error $last_err, first warning $first_warn"; fi
+if grep -q "^CW8437 warning .*'Zorg.Notitie'.*\[expected: dossier content entity" "$out/clean-full.txt"; then row "CW8437 on content entity marked expected" PASS ""
+else row "CW8437 on content entity marked expected" FAIL "not in clean output"; fi
+# A model held open by another mendix process (the agent's own MCP session): check.sh checks a copy, exit as usual.
+printf '(import (scheme base) (mendix))\n(define (spin n) (if (> n 0) (spin (- n 1)) (quote done)))\n(spin 400000000)\n' >"$out/hold.scm"
+mendix=$(command -v mendix || echo "$HOME/.local/bin/mendix")
+"$mendix" script run "$repo/test-app/clean/NenFixture.mpr" "$out/hold.scm" --value --time 120 --fuel 100000000000 >/dev/null 2>&1 &
+hold=$!; sleep 4
+"$check" --fast "$repo/test-app/clean" >"$out/clean-locked.txt" 2>&1; rc=$?
+kill "$hold" 2>/dev/null; wait "$hold" 2>/dev/null
+if [ "$rc" = 0 ] && grep -q "checked a copy of the saved model" "$out/clean-locked.txt"; then row "app open elsewhere: check.sh checks a copy" PASS ""
+else row "app open elsewhere: check.sh checks a copy" FAIL "exit $rc"; tail -3 "$out/clean-locked.txt"; fi
+
 # NEN027 (break-the-glass review list) is a warning that also fires on the clean app: there it lists the one correct
 # marked flow, which NEN012 accepts. So: on both apps, exactly one warning on clean, and clean still exits 0 (above).
 hit_d=$(grep -c "^NEN027 warning" "$out/defects-full.txt"); hit_c=$(grep -c "^NEN027 warning" "$out/clean-full.txt")
@@ -64,7 +81,9 @@ for pat in "NEN010 .*nanoflow data source" "NEN010 .*fail-open" "NEN010 .*logs n
            "NEN032 warning ProjectSecurity: administrator account MxAdmin" "NEN022 .*http://" "NEN022 .*literal password" \
            "NEN031 .*BCrypt" "NEN031 .*strict page URL" "NEN009 .*Patient_Export" \
            "NEN033 .*Zorg.Uitslag: dossier content readable" "NEN033 .*Zorg.PatientKaart: marked \\[PATIENT-IDENTITY\\] but holds" \
-           "NEN012 .*DS_Uitslag_ZonderLog: dossier-view marker" "NEN013 .*Zorg.PatientKaart: marked \\[PATIENT-IDENTITY\\] but not listed"; do
+           "NEN012 .*DS_Uitslag_ZonderLog: dossier-view marker" "NEN013 .*Zorg.PatientKaart: marked \\[PATIENT-IDENTITY\\] but not listed" \
+           "NEN035 .*without a \\{parameter\\} returns a list" "NEN035 .*PRS_Patienten: published REST operation retrieves patient data" \
+           "NEN034 .*Zorg.Inzage_Overzicht: shows"; do
   if grep -qE "^$pat" "$out/defects-full.txt"; then row "variant: ${pat%% *} ${pat#* .\*}" PASS ""
   else row "variant: ${pat%% *} ${pat#* .\*}" FAIL "not in defects output"; fi
 done
