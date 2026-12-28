@@ -26,6 +26,7 @@ The microflow that grants emergency access must find a patient without a relatio
 
 ## Rules
 - No role may change or delete a `Noodtoegang` except the review fields, which only the privacy-officer role writes.
+- The privacy officer reads `Noodtoegang` for review only: an XPath on the open or recent ones (`[Beoordeling = empty]` or `[GestartOp >= '[%BeginOfCurrentDay%] - 30 * [%DayLength%]']`) and read access on the review and reason fields, not on any other patient data; a read rule without XPath for a non-clinical role is NEN024 (c).
 - The period is a constant, so the organisation sets it, not the developer.
 - The acceptance tests cover: access granted with a reason, refused without one, gone after expiry, logged every time, and a lookup of a BSN that exists nowhere: logged (one `NoodtoegangPoging`/search event more), with the same message as a refused lookup.
 - The checks cannot see whether a not-found branch logs, so the tester probes it (skill `verify`).

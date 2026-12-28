@@ -5,17 +5,28 @@
 #                                                optional dossier_content=Module.E1,Module.E2: content entities a person classifies now;
 #                                                field_encryption_reason=<risk-analysis reference>, required with field_encryption=none-with-reason;
 #                                                mfa_reason=<risk-analysis reference>, required with mfa=none-with-reason)
-#   bin/setup <project-dir> --force              overwrite harness files that already exist
+#   bin/setup <project-dir> --force              upgrade: update the MANAGED harness files (checks, tools, hooks,
+#                                                skills, agents, AGENTS.md/CLAUDE.md/REVIEW.md, CI, companion module);
+#                                                never overwrite a PROJECT-OWNED file (docs/, beleid/, acceptance specs and
+#                                                data, allowlists, keuzes.md, .nen7510-choices, CODEOWNERS, the registers):
+#                                                a changed harness version is written next to it as <file>.new
+#   bin/setup <project-dir> --force --dry-run    show what --force would change, write nothing
 # Writes keuzes.md (the recorded choices, audit evidence for NEN 7510 8.25), copies the template, and installs
-# the CI and tool adapter that match the choices. Bash 3.2 compatible (macOS).
+# the CI and tool adapter that match the choices. Values with spaces are kept whole (--set owner_product="P. de Wit").
+# Bash 3.2 compatible (macOS).
 set -eu
 HARNESS="$(cd "$(dirname "$0")/.." && pwd)"
 PROJECT="${1:?usage: bin/setup <project-dir> [--set key=value ...] [--force]}"; shift
-FORCE=0; SETS=""
+FORCE=0; DRY=0; SETS=""
+NL='
+'
 while [ $# -gt 0 ]; do
   case "$1" in
     --force) FORCE=1 ;;
-    --set) shift; SETS="$SETS $1" ;;
+    --dry-run) DRY=1 ;;
+    --set) shift; [ $# -gt 0 ] || { echo "--set needs key=value" >&2; exit 2; }
+           case "$1" in *"$NL"*) echo "--set value may not hold a newline: ${1%%=*}" >&2; exit 2;; esac
+           SETS="$SETS$1$NL" ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac; shift
 done
@@ -43,7 +54,11 @@ rpo|Hoeveel gegevensverlies is maximaal acceptabel (RPO)?|15m=15 minuten;1h=1 uu
 field_encryption|Welke persoonsgegevens versleutelt de app zelf, per veld (Encryption-module, AES)? Bescherming als een databasedump of back-up op straat belandt; zoeken op een volledig BSN blijft werken (blinde index), zoeken op een deel van een BSN niet.|bsn+health+contact=BSN, geboortedatum, adres- en contactgegevens en vrije tekst van dossierinhoud (aanbevolen);bsn+health=Alleen BSN en vrije tekst van dossierinhoud (geboortedatum en adres leesbaar in een dump);none-with-reason=Geen veldversleuteling, met verwijzing naar de risicoanalyse (wordt een uitzondering die een mens goedkeurt)
 name_search|Hoe bewaart de app de naam van de patiënt?|plain=Leesbaar: zoeken op een deel van de naam werkt, maar een dump toont naam + versleuteld BSN (naam blijft herleidbaar);exact-hash=Versleuteld, met een blinde index op de genormaliseerde achternaam: alleen exact zoeken op achternaam (geen deel-zoeken, geen sorteren op naam)'
 
-value_of() { for kv in $SETS; do case "$kv" in "$1="*) echo "${kv#*=}"; return;; esac; done; }
+# One --set per line, so a value with spaces stays whole (v0.3.5: "P. de Wit" was stored as "P.").
+value_of() { local kv; while IFS= read -r kv; do case "$kv" in "$1="*) printf '%s\n' "${kv#*=}"; return;; esac; done <<EOF
+$SETS
+EOF
+}
 RESULT=""
 ask() { # key question options
   local key="$1" q="$2" opts="$3" v; v="$(value_of "$key")"
@@ -129,34 +144,66 @@ if [ -n "$CONTENT" ]; then ROWS="$ROWS| Welke entiteiten zijn dossierinhoud (al 
 "; ENV="${ENV}dossier_content=$(echo $CONTENT | tr ' ' ',')
 "; fi
 
-copy() { # src dst
-  if [ -e "$2" ] && [ $FORCE -eq 0 ]; then echo "  kept     ${2#$PROJECT/}"; return; fi
-  mkdir -p "$(dirname "$2")"; cp -R "$1" "$2"; echo "  written  ${2#$PROJECT/}"
+# Managed files belong to the harness: --force updates them. Project-owned files are filled or rewritten by the team:
+# they are never overwritten; with --force a changed harness version goes next to them as <file>.new (README, Upgrading).
+owned() {
+  case "$1" in
+    docs/*|beleid/*|keuzes.md|.nen7510-choices|CODEOWNERS|.github/CODEOWNERS|.github/pull_request_template.md) return 0;;
+    checks/bsn-allowlist.txt|checks/secret-allowlist.txt|checks/exceptions.tsv|checks/dossier-entities.txt) return 0;;
+    tests/acceptance/app.json|tests/acceptance/users.json|tests/acceptance/seed.scm|tests/acceptance/package.json) return 0;;
+    tests/acceptance/example-*.spec.js|tests/acceptance/*.spec.js|tests/verify/*.js|tests/verify/*.json|tests/verify/seed.scm) return 0;;
+  esac
+  return 1
 }
-echo; echo "Installing into $PROJECT"
+lines() { diff "$1" "$2" 2>/dev/null | awk '/^>/{a++} /^</{r++} END{printf "+%d -%d lines", a, r}'; }
+place() { # src rel: install one file under the managed/project-owned rules
+  local src="$1" rel="$2" dst="$PROJECT/$2"
+  if [ ! -e "$dst" ]; then
+    if [ $DRY -eq 1 ]; then echo "  would write   $rel"; return; fi
+    mkdir -p "$(dirname "$dst")"; cp "$src" "$dst"; echo "  written  $rel"; return
+  fi
+  if cmp -s "$src" "$dst"; then echo "$rel" >> "$TMPD/same"; return; fi
+  if [ $FORCE -eq 0 ]; then echo "  kept     $rel (differs from this harness version; bin/setup --force upgrades managed files)"; return; fi
+  if owned "$rel"; then
+    if [ -e "$dst.new" ] && cmp -s "$src" "$dst.new"; then echo "  kept     $rel (harness version already in $rel.new)"; return; fi
+    if [ $DRY -eq 1 ]; then echo "  would keep    $rel and write $rel.new (project-owned; $(lines "$dst" "$src"))"; return; fi
+    cp "$src" "$dst.new"; echo "$rel.new" >> "$TMPD/news"; echo "  kept     $rel; harness version in $rel.new (project-owned: merge it yourself, then delete the .new)"
+  else
+    if [ $DRY -eq 1 ]; then echo "  would update  $rel ($(lines "$dst" "$src"))"; return; fi
+    local n; n="$(lines "$dst" "$src")"; cp "$src" "$dst"; echo "  updated  $rel ($n)"
+  fi
+}
+TMPD="$(mktemp -d "${TMPDIR:-/tmp}/nen-setup.XXXXXX")"; trap 'rm -rf "$TMPD"' EXIT
+echo; [ $DRY -eq 1 ] && echo "Dry run (nothing is written) for $PROJECT" || echo "Installing into $PROJECT"
 cd "$HARNESS/template"
-find . -type f | sed 's|^\./||' | while read -r f; do
+# Explicit content only: no __pycache__, *.pyc or .DS_Store (v0.3.5, review L02).
+find . -type f ! -path '*/__pycache__/*' ! -name '*.pyc' ! -name '.DS_Store' | sed 's|^\./||' | sort | while read -r f; do
   dst="${f/#dot-claude\//.claude/}"
   case "$dst" in .claude/settings.json|.claude/hooks/*|.claude/agents/*) [ "$(get ai_tool)" = claude-code ] || continue;; CLAUDE.md) [ "$(get ai_tool)" = claude-code ] || continue;; esac
-  copy "$HARNESS/template/$f" "$PROJECT/$dst"
+  place "$HARNESS/template/$f" "$dst"
 done
-chmod +x "$PROJECT"/.claude/hooks/*.sh "$PROJECT"/checks/*.sh "$PROJECT"/tools/dossier "$PROJECT"/tools/evidence "$PROJECT"/tools/audit "$PROJECT"/tools/kwartaalrapport "$PROJECT"/tools/acceptance "$PROJECT"/tools/model-sig "$PROJECT"/tools/set-admin-password 2>/dev/null || true
+[ $DRY -eq 1 ] || chmod +x "$PROJECT"/.claude/hooks/*.sh "$PROJECT"/checks/*.sh "$PROJECT"/tools/dossier "$PROJECT"/tools/evidence "$PROJECT"/tools/audit "$PROJECT"/tools/kwartaalrapport "$PROJECT"/tools/acceptance "$PROJECT"/tools/model-sig "$PROJECT"/tools/set-admin-password 2>/dev/null || true
 
 case "$(get ai_tool)" in
-  github-copilot) copy "$HARNESS/adapters/copilot/copilot-instructions.md" "$PROJECT/.github/copilot-instructions.md" ;;
-  cursor) copy "$HARNESS/adapters/cursor/nen7510.mdc" "$PROJECT/.cursor/rules/nen7510.mdc" ;;
+  github-copilot) place "$HARNESS/adapters/copilot/copilot-instructions.md" ".github/copilot-instructions.md" ;;
+  cursor) place "$HARNESS/adapters/cursor/nen7510.mdc" ".cursor/rules/nen7510.mdc" ;;
 esac
 case "$(get vcs_ci)" in
-  github) copy "$HARNESS/ci/github/nen7510-checks.yml" "$PROJECT/.github/workflows/nen7510-checks.yml"
-          copy "$HARNESS/ci/github/pull_request_template.md" "$PROJECT/.github/pull_request_template.md"
-          [ "$(get review)" = claude-code-action ] && copy "$HARNESS/ci/github/claude-review.yml" "$PROJECT/.github/workflows/claude-review.yml" ;;
-  gitlab) copy "$HARNESS/ci/gitlab/.gitlab-ci.yml" "$PROJECT/.gitlab-ci.yml"; copy "$HARNESS/ci/pinned-checks.sh" "$PROJECT/ci/pinned-checks.sh" ;;
-  azure-devops) copy "$HARNESS/ci/azure-devops/azure-pipelines.yml" "$PROJECT/azure-pipelines.yml"; copy "$HARNESS/ci/pinned-checks.sh" "$PROJECT/ci/pinned-checks.sh" ;;
-  team-server) copy "$HARNESS/ci/team-server/pre-push" "$PROJECT/.githooks/pre-push"; git -C "$PROJECT" config core.hooksPath .githooks 2>/dev/null || true ;;
+  github) place "$HARNESS/ci/github/nen7510-checks.yml" ".github/workflows/nen7510-checks.yml"
+          # v0.3.5 (review H01/F02): the release-tag acceptance run that produces tests.json for tools/evidence.
+          place "$HARNESS/ci/github/nen7510-acceptance.yml" ".github/workflows/nen7510-acceptance.yml"
+          place "$HARNESS/ci/github/pull_request_template.md" ".github/pull_request_template.md"
+          [ "$(get review)" = claude-code-action ] && place "$HARNESS/ci/github/claude-review.yml" ".github/workflows/claude-review.yml" ;;
+  gitlab) place "$HARNESS/ci/gitlab/.gitlab-ci.yml" ".gitlab-ci.yml"; place "$HARNESS/ci/pinned-checks.sh" "ci/pinned-checks.sh"
+          echo "  note     GitLab: no bundled acceptance job yet; run tools/acceptance on the release commit and keep tests.json (README, section 10)" ;;
+  azure-devops) place "$HARNESS/ci/azure-devops/azure-pipelines.yml" "azure-pipelines.yml"; place "$HARNESS/ci/pinned-checks.sh" "ci/pinned-checks.sh"
+          echo "  note     Azure DevOps: no bundled acceptance job yet; run tools/acceptance on the release commit and keep tests.json (README, section 10)" ;;
+  team-server) place "$HARNESS/ci/team-server/pre-push" ".githooks/pre-push"; [ $DRY -eq 1 ] || git -C "$PROJECT" config core.hooksPath .githooks 2>/dev/null || true ;;
 esac
 
 DE="$PROJECT/checks/dossier-entities.txt"
-if [ ! -e "$DE" ]; then
+if [ $DRY -eq 1 ]; then :
+elif [ ! -e "$DE" ]; then
   printf '# Dossier entities ([NEN7513] in the model); change only by PR (docs/CONTRACTS.md).\n# Identity entity chosen at setup on %s by %s:\n%s identity\n' "$TODAY" "$WHO" "$IDENTITY" > "$DE"
   echo "  written  checks/dossier-entities.txt ($IDENTITY identity)"
 elif grep -Eq '^[^#[:space:]]+[[:space:]]+identity' "$DE"; then
@@ -166,45 +213,64 @@ else
   printf '%s identity\n' "$IDENTITY" >> "$DE"; echo "  updated  checks/dossier-entities.txt (+ $IDENTITY identity)"
 fi
 for c in $CONTENT; do
+  [ $DRY -eq 1 ] && break
   if grep -Eq "^$c([[:space:]]|\$)" "$DE"; then echo "  kept     checks/dossier-entities.txt ($c already listed)"
   else printf '# Content entity classified at setup on %s by %s:\n%s\n' "$TODAY" "$WHO" "$c" >> "$DE"; echo "  updated  checks/dossier-entities.txt (+ $c)"; fi
 done
+# The exceptions register exists from the start, empty, so "no exceptions" is a recorded state, not a missing file.
+printf '# Uitzonderingenregister (docs/CONTRACTS.md, README sectie 7). Alleen een mens voegt een regel toe, via een pull request\n# met akkoord van een CODEOWNER; elke regel verwijst naar de risicoanalyse en heeft een einddatum. Leeg = geen uitzonderingen.\nrule\ttarget\treason\towner\tapproved_by\texpires\n' > "$TMPD/exceptions.tsv"
+[ -e "$PROJECT/checks/exceptions.tsv" ] || place "$TMPD/exceptions.tsv" "checks/exceptions.tsv"
 OB="$PROJECT/docs/open-besluiten.md"
-if [ "$(get field_encryption)" = none-with-reason ] && [ -f "$OB" ] && ! grep -q '^| NEN036 | field-encryption |' "$OB"; then
+if [ $DRY -eq 0 ] && [ "$(get field_encryption)" = none-with-reason ] && [ -f "$OB" ] && ! grep -q '^| NEN036 | field-encryption |' "$OB"; then
   printf '| NEN036 | field-encryption | Uitzondering vastleggen in checks/exceptions.tsv (regel NEN036, doel field-encryption) | Setup: geen veldversleuteling, onderbouwing %s | setup %s (%s) | |\n' "$FE_REASON" "$TODAY" "$WHO" >> "$OB"
   echo "  updated  docs/open-besluiten.md (+ NEN036 field-encryption)"
 fi
-if [ "$(get mfa)" = none-with-reason ] && [ -f "$OB" ] && ! grep -q '^| NEN038 | mfa |' "$OB"; then
+if [ $DRY -eq 0 ] && [ "$(get mfa)" = none-with-reason ] && [ -f "$OB" ] && ! grep -q '^| NEN038 | mfa |' "$OB"; then
   printf '| NEN038 | mfa | Uitzondering vastleggen in checks/exceptions.tsv (regel NEN038, doel mfa) | Setup: geen MFA, onderbouwing %s | setup %s (%s) | |\n' "$MFA_REASON" "$TODAY" "$WHO" >> "$OB"
   echo "  updated  docs/open-besluiten.md (+ NEN038 mfa)"
 fi
-if [ "$(get sso_by_agent)" = no ] && [ -f "$OB" ] && ! grep -q '^| NEN038 | sso |' "$OB"; then
+if [ $DRY -eq 0 ] && [ "$(get sso_by_agent)" = no ] && [ -f "$OB" ] && ! grep -q '^| NEN038 | sso |' "$OB"; then
   printf '| NEN038 | sso | Uitzondering vastleggen in checks/exceptions.tsv (regel NEN038, doel sso) | Setup: geen SSO, lokale accounts in productie (reden in docs/decisions/) | setup %s (%s) | |\n' "$TODAY" "$WHO" >> "$OB"
   echo "  updated  docs/open-besluiten.md (+ NEN038 sso)"
 fi
-mkdir -p "$PROJECT/vendor/modules"; copy "$HARNESS/modules/NEN7513InzageLog.mpk" "$PROJECT/vendor/modules/NEN7513InzageLog.mpk"
-CO="$PROJECT/CODEOWNERS"; [ "$(get vcs_ci)" = github ] && CO="$PROJECT/.github/CODEOWNERS"
-if [ ! -e "$CO" ] || [ $FORCE -eq 1 ]; then mkdir -p "$(dirname "$CO")"; cat > "$CO" <<EOF
-# Critical paths (REVIEW.md, tier critical): a CODEOWNER must approve.
-/keuzes.md            $OWNER
-/REVIEW.md            $OWNER
-/AGENTS.md            $OWNER
-/CLAUDE.md            $OWNER
-/.claude/             $OWNER
-/checks/              $OWNER
-/tests/acceptance/    $OWNER
-/.github/             $OWNER
-/ci/                  $OWNER
-/.gitlab-ci.yml       $OWNER
-/azure-pipelines.yml  $OWNER
-/tools/               $OWNER
-/.nen7510-harness     $OWNER
-/javasource/          $OWNER
-/javascriptsource/    $OWNER
+place "$HARNESS/modules/NEN7513InzageLog.mpk" "vendor/modules/NEN7513InzageLog.mpk"
+CO="CODEOWNERS"; [ "$(get vcs_ci)" = github ] && CO=".github/CODEOWNERS"
+# v0.3.5 (review H03/F04): the model itself (*.mpr, mprcontents/), the frontend and custom code, the machine-read
+# choices and the registers people decide on are critical paths too.
+cat > "$TMPD/CODEOWNERS" <<EOF
+# Critical paths (REVIEW.md, tier critical): a CODEOWNER must approve. Require code-owner review and two approvals in
+# the branch protection; check with a test PR that a model change (mprcontents/) requests $OWNER.
+/*.mpr                 $OWNER
+/mprcontents/          $OWNER
+/theme/                $OWNER
+/themesource/          $OWNER
+/widgets/              $OWNER
+/javasource/           $OWNER
+/javascriptsource/     $OWNER
+/vendor/               $OWNER
+/keuzes.md             $OWNER
+/.nen7510-choices      $OWNER
+/.nen7510-harness      $OWNER
+/REVIEW.md             $OWNER
+/AGENTS.md             $OWNER
+/CLAUDE.md             $OWNER
+/.claude/              $OWNER
+/checks/               $OWNER
+/checks/dossier-entities.txt  $OWNER
+/checks/exceptions.tsv        $OWNER
+/tests/acceptance/     $OWNER
+/.github/              $OWNER
+/ci/                   $OWNER
+/.gitlab-ci.yml        $OWNER
+/azure-pipelines.yml   $OWNER
+/.githooks/            $OWNER
+/tools/                $OWNER
 EOF
-echo "  written  ${CO#$PROJECT/}"; fi
+place "$TMPD/CODEOWNERS" "$CO"
 
-if [ ! -e "$PROJECT/keuzes.md" ] || [ $FORCE -eq 1 ]; then cat > "$PROJECT/keuzes.md" <<EOF
+printf '%sowner_codeowner=%s\nowner_product=%s\nowner_security=%s\nowner_privacy=%s\nowner_dev=%s\nowner_management=%s\n' "$ENV" "$OWNER" "$OWNER_PRODUCT" "$OWNER_SECURITY" "$OWNER_PRIVACY" "$OWNER_DEV" "$OWNER_MANAGEMENT" > "$TMPD/choices"
+CHOICES_SAME=0; cmp -s "$TMPD/choices" "$PROJECT/.nen7510-choices" 2>/dev/null && CHOICES_SAME=1
+cat > "$TMPD/keuzes.md" <<EOF
 # Keuzes voor dit ontwikkelteam
 
 Vastgelegd met \`bin/setup\` van de NEN 7510-harness op $TODAY door $WHO. Elke keuze is een bewust besluit,
@@ -230,30 +296,39 @@ $( [ "$(get vcs_ci)" = team-server ] && echo "- Geen CI: checks/check.sh draait 
 $( [ "$(get ai_tool)" != claude-code ] && { [ "$(get vcs_ci)" = team-server ] && echo "- $(get ai_tool) zonder CI: geen lokale hooks of deny-regels en geen pijplijn; alleen de pre-push hook (overslaanbaar). Overweeg CI." || echo "- $(get ai_tool): geen lokale hooks of deny-regels; de CI-pijplijn is de enige harde controle."; } )
 $( [ "$(get anonymous)" = yes ] && echo "- Anonieme toegang: leg in docs/decisions/ vast welke data anoniem bereikbaar is en waarom er geen patiëntdata bij zit." )
 $( [ "$(get qsm)" = yes ] && echo "- QSM: voeg de QSM-scan toe aan de releasestap en bewaar het rapport in de bewijsmap." )
-$( [ "$(get sso_by_agent)" = prepare ] && echo "- SSO voorbereid, niet actief: een mens rondt de koppeling met de IdP af (docs/integrations.md, sectie SSO) vóór de eerste uitrol buiten lokaal/test; lokaal inloggen alleen waar de constante LokaalInloggenToegestaan op true staat (standaard false, NEN038)." )
-$( [ "$(get mfa)" = idp-enforced ] && echo "- MFA: afgedwongen bij de identiteitsprovider ($(get idp)) met voorwaardelijke toegang voor alle rollen van deze app; de app weigert een token zonder MFA in amr/acr waar de IdP dat meestuurt. Bewijs: export van het IdP-beleid per release (beleid/toegangsbeleid.md)." )
+$( [ "$(get sso_by_agent)" = prepare ] && echo "- SSO voorbereid, niet actief: een mens rondt de koppeling met de IdP af (docs/integrations.md, sectie SSO) vóór de eerste uitrol buiten lokaal/test; lokaal inloggen alleen waar de constante LokaalInloggenToegestaan op true staat (standaard false, NEN038). Een groene NEN038 betekent voorbereid, niet in gebruik genomen: het releasebewijs vraagt de IdP-beleidsexport (tools/evidence --commissioned sso-mfa=...)." )
+$( [ "$(get mfa)" = idp-enforced ] && echo "- MFA: afgedwongen bij de identiteitsprovider ($(get idp)) met voorwaardelijke toegang voor alle rollen van deze app; de app weigert een token zonder MFA in amr/acr waar de IdP dat meestuurt. Bewijs: export van het IdP-beleid per release (beleid/toegangsbeleid.md; tools/evidence --commissioned sso-mfa=...)." )
 $( [ "$(get mfa)" = none-with-reason ] && echo "- Geen MFA: NEN038 blokkeert tot de security officer de uitzondering goedkeurt (checks/exceptions.tsv); onderbouwing: $MFA_REASON." )
 $( [ "$(get sso_by_agent)" = no ] && echo "- Geen SSO: lokale accounts in productie, zonder MFA bij de IdP; NEN038 blokkeert tot een mens de uitzondering goedkeurt (checks/exceptions.tsv). Leg de reden vast in docs/decisions/ (8.5) en plan de overstap." )
 $( [ "$(get field_encryption)" = none-with-reason ] && echo "- Geen veldversleuteling: een databasedump of back-up toont BSN en dossierinhoud leesbaar. NEN036 blokkeert tot de security officer de uitzondering goedkeurt (checks/exceptions.tsv); onderbouwing: $FE_REASON." )
 $( [ "$(get field_encryption)" = bsn+health ] && echo "- Veldversleuteling zonder contactgegevens: geboortedatum en adres staan leesbaar in een dump; leg de afweging vast in docs/risicoanalyse.md." )
 $( [ "$(get field_encryption)" != none-with-reason ] && echo "- Veldversleuteling ($(get field_encryption), naam: $(get name_search)): de app gebruikt de Marketplace-modules Encryption en Community Commons; de sleutels (Encryption.EncryptionKey en de blinde-indexsleutel) zet elke omgeving zelf, nooit in git (beleid/cryptografiebeleid.md)." )
 $( [ "$(get rest_auth_patient_data)" = basic-over-tls-with-reason ] && echo "- Services met patiëntgegevens via HTTP Basic (zwakker dan OAuth of mTLS): reden in docs/decisions/, alleen via TLS, één patiënt per aanroep." )
+$( [ "$(get rest_auth_patient_data)" != none ] && echo "- Services met patiëntgegevens ($(get rest_auth_patient_data)): een groene NEN035 betekent voorbereid; in gebruik genomen pas met akkoord van de ontvanger en een geslaagde uitwisseling in de doelomgeving (tools/evidence --commissioned exchange=...)." )
 - Inzagelog: \`$(get log_store)\`. Bewaartermijn: een expliciet, juridisch getoetst besluit in beleid/logcontrole.md (geldt ook voor exports, back-ups en doorgestuurde logs); de standaard van de module is geen besluit. Wie de log controleert: ook daar.
 - Risicoanalyse van deze app: docs/risicoanalyse.md, voor de eerste release; het profiel en de release-eisen volgen daaruit.
+- Bootstrapfase: tot de eerste groene \`checks/check.sh\` geldt de vastgelegde nulmeting (docs/bootstrap/baseline.json, README "Bootstrap"). NEN013 en elke andere fout blijven blokkerend voor merge en release.
 EOF
-awk 'NF||!b{print} {b=!NF}' "$PROJECT/keuzes.md" > "$PROJECT/keuzes.md.tmp" && mv "$PROJECT/keuzes.md.tmp" "$PROJECT/keuzes.md"
-echo "  written  keuzes.md"; fi
-
-printf '%sowner_codeowner=%s\nowner_product=%s\nowner_security=%s\nowner_privacy=%s\nowner_dev=%s\nowner_management=%s\n' "$ENV" "$OWNER" "$OWNER_PRODUCT" "$OWNER_SECURITY" "$OWNER_PRIVACY" "$OWNER_DEV" "$OWNER_MANAGEMENT" > "$PROJECT/.nen7510-choices"
-for ig in .nen7510-cache/ tests/acceptance/node_modules/ docs/releases/_current/; do grep -qxF "$ig" "$PROJECT/.gitignore" 2>/dev/null || printf '%s\n' "$ig" >> "$PROJECT/.gitignore"; done
-HV="$(git -C "$HARNESS" describe --tags --always --dirty 2>/dev/null || echo unversioned)"
-HR="$(git -C "$HARNESS" remote get-url origin 2>/dev/null || echo "")"
-CS="$(bash "$HARNESS/bin/checks-hash" "$PROJECT/checks")"
-printf 'version=%s\nrepo=%s\nchecks_sha256=%s\n' "$HV" "$HR" "$CS" > "$PROJECT/.nen7510-harness"
-echo "  written  .nen7510-harness (harness $HV)"
+awk 'NF||!b{print} {b=!NF}' "$TMPD/keuzes.md" > "$TMPD/keuzes.md.tmp" && mv "$TMPD/keuzes.md.tmp" "$TMPD/keuzes.md"
+if [ $CHOICES_SAME -eq 1 ] && [ -e "$PROJECT/keuzes.md" ]; then echo keuzes.md >> "$TMPD/same"   # same choices: keep the record and its date
+else place "$TMPD/keuzes.md" "keuzes.md"; fi
+place "$TMPD/choices" ".nen7510-choices"
+if [ $DRY -eq 0 ]; then
+  for ig in .nen7510-cache/ tests/acceptance/node_modules/ docs/releases/_current/; do grep -qxF "$ig" "$PROJECT/.gitignore" 2>/dev/null || printf '%s\n' "$ig" >> "$PROJECT/.gitignore"; done
+  HV="$(git -C "$HARNESS" describe --tags --always --dirty 2>/dev/null || echo unversioned)"
+  HR="$(git -C "$HARNESS" remote get-url origin 2>/dev/null || echo "")"
+  CS="$(bash "$HARNESS/bin/checks-hash" "$PROJECT/checks")"
+  printf 'version=%s\nrepo=%s\nchecks_sha256=%s\n' "$HV" "$HR" "$CS" > "$PROJECT/.nen7510-harness"
+  echo "  written  .nen7510-harness (harness $HV)"
+fi
+[ -s "$TMPD/same" ] && echo "  same     $(wc -l < "$TMPD/same" | tr -d ' ') file(s) already equal to this harness version"
+[ -s "$TMPD/news" ] && { echo; echo "Project-owned files with a newer harness version (merge by hand, then delete the .new):"; sed 's/^/  -  /' "$TMPD/news"; }
+[ $DRY -eq 1 ] && { echo; echo "Dry run: nothing written."; exit 0; }
 echo
 echo "Done. Next steps:"
 echo "  -  Read keuzes.md and commit it with the harness files (one pull request, two reviewers)."
 [ "$(get ai_tool)" = claude-code ] && echo "  -  Claude Code: add the user settings from $HARNESS/docs/claude-code-user-settings.md to ~/.claude/settings.json (auto mode rules and sandbox live there, not in the repo)."
-echo "  -  Run: checks/check.sh   (must pass before the first AI change)"
+echo "  -  Bootstrap: record the baseline now, before the first AI change: mkdir -p docs/bootstrap && checks/check.sh --json docs/bootstrap/baseline.json"
+echo "     and commit it with the harness. A blank app is red (e.g. $IDENTITY does not exist yet): until the first green full check the agent"
+echo "     only builds what docs/intent.md and docs/spec.md ask for and closes baseline findings (README, Bootstrap). Nothing merges or releases red; NEN013 stays blocking."
 echo "  -  Mark entities with patient data with [NEN7513] in their documentation; the checks key on it. $IDENTITY also gets [PATIENT-IDENTITY]."

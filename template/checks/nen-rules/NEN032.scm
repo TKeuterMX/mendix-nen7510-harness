@@ -3,8 +3,9 @@
 ;; Administrator, manages every user) exists in every environment the package goes to. Set the admin password from the
 ;; deployment (Mendix Cloud: Environments > Change admin password; else a constant or environment variable that an
 ;; after-startup microflow applies) or disable the account.
-;; Build rule (AGENTS.md, skill user-lifecycle): the builder runs tools/set-admin-password, which sets a random
-;; 32-character model password that nobody sees; each environment sets its own at deploy.
+;; Build rule (AGENTS.md, skill user-lifecycle; v0.3.5): the model password in git is not changed (readable by repo
+;; readers, breaks the clean commit; empty is CE0129). Each environment sets its own at deploy; tools/acceptance and
+;; tools/set-admin-password --disposable put a random one in throw-away copies and build checkouts only.
 ;; Limitation: the CLI redacts adminPassword (`(redacted)` for every non-empty value, so "1" cannot be told from a
 ;; strong password; `(posture-view)` leaves it out). Tested on mendix 0.9.0-beta: also redacted in the element view and
 ;; inside a transform! snapshot, so no read can tell "default" from "set". The hard check is the tester's sign-in probe
@@ -38,7 +39,7 @@
              (not (and p (nen032-refers-admin? (cdr p) admin table 3))))
         (list (nen-finding "NEN032" 'warning "ProjectSecurity"
                            (string-append "administrator account " admin " may keep the model password (new apps: \"1\"; the "
-                                          "CLI cannot read it): run tools/set-admin-password (random, never shown) and "
-                                          "let each environment set its own at deploy, or disable the account at startup")
+                                          "CLI cannot read it): let each environment set its own at deploy (record it per release), "
+                                          "give build checkouts a random one (tools/set-admin-password --disposable), or disable the account at startup")
                            "8.5"))
         '())))

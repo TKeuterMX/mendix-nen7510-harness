@@ -3,7 +3,7 @@
 A controlled, verifiable development method for AI-assisted Mendix development in Dutch healthcare. It is aligned with **NEN 7510**, takes **NEN 7513** and **NEN 7512** into account, and is supported by automated development controls and audit evidence. Install it into a Mendix app project and you get:
 - **rules the agent follows** (instructions; an agent can still skip them);
 - **local guardrails** (deny rules and hooks). They apply in Claude Code only, and a determined user or creative shell command can get around them;
-- **automated checks on the Mendix model** (31 NEN rules plus scans). They read the model, not runtime behaviour;
+- **automated checks on the Mendix model** (34 NEN rules plus scans). They read the model, not runtime behaviour;
 - **CI checks from a pinned harness version.** A pull request cannot weaken them *if* your platform has branch protection with the check required, CODEOWNERS with real people, and nobody bypasses them as admin. You set that up; the harness cannot;
 - **development evidence** as input for your audit: choices, reviews, check results and release packs. Whether it is enough is up to your organisation and your auditor. Human approvals stay human.
 
@@ -16,8 +16,8 @@ As much as possible is taken off your hands. Where there is a real choice, you m
 **Status:** work in progress (December 2026).
 - **Tooling:** only the official, platform-supported Mendix CLI (`mendix`, 0.9.0-beta). Apps on Mendix 11.12 and later.
 - **Test status:**
-  - 34 model rules (NEN001–NEN039), with one fixture app per defect class.
-  - 78 tool tests, 11 Stop-hook tests, a real end-to-end acceptance run (6 example specs) and vulnerability/secret-scan tests.
+  - 34 model rules (NEN001–NEN039), with one fixture app per defect class: 120 check tests (`tests/run.sh`).
+  - 113 tool tests incl. setup (`tests/tools/run.sh`), 56 hook tests (`tests/hooks/run.sh`), a real end-to-end acceptance run (6 example specs) and vulnerability/secret-scan tests.
   - All green: `tests/all.sh`.
 
 ---
@@ -56,7 +56,7 @@ As much as possible is taken off your hands. Where there is a real choice, you m
 |---|---|---|
 | **Instructions** | Short rules for the agent, each with its reason and control number. Ten skills with building patterns: access model on the treatment relationship, NEN 7513 inzage logging, field encryption (backup on the street), break-the-glass, synthetic test data, integrations (NEN 7512), intent → spec, verify, continuity, user lifecycle. A separate `tester` agent that runs the app and tests the builder's work from the spec. | `AGENTS.md`, `CLAUDE.md`, `.claude/skills/`, `.claude/agents/tester.md` |
 | **Enforcement** (Claude Code only) | Deny rules and hooks: no secrets, no real BSNs in prompts, commands or files, no force-push, no push to main, no merge, no edits to checks, CI, tools, acceptance tests or recorded choices. A Stop hook sends the agent back while checks fail (only NEN013 classification and exceptions may wait for a person in `docs/open-besluiten.md`) and while no current tester report exists. | `.claude/settings.json`, `.claude/hooks/` |
-| **Checks** | One command, about 6 seconds on a small app. It runs `mendix app check` with security recommendations, 31 NEN rules on the Mendix model, a BSN scan and a secret scan, and writes text, JSON and SARIF. | `checks/check.sh` |
+| **Checks** | One command, about 6 seconds on a small app. It runs `mendix app check` with security recommendations, 34 NEN rules on the Mendix model, a BSN scan and a secret scan, and writes text, JSON and SARIF. | `checks/check.sh` |
 | **CI and review** | The checks run from the *pinned harness version*, so a PR cannot weaken them once branch protection requires the job (you set that up). A fresh agent reviews first, against risk tiers. CODEOWNERS covers the critical paths, and AI-written commits must carry an `Assisted-by` trailer. | `.github/` (or GitLab / Azure DevOps), `REVIEW.md`, `CODEOWNERS` |
 | **Evidence** | Recorded choices and owners. A generated development dossier (5W+H per control, SoA lines). Per-release evidence packs with hashes. Audit queries with repeatable sampling. A quarterly report for management review. | `keuzes.md`, `tools/`, `docs/` |
 | **Policy templates** (Dutch) | Development policy incl. AI, supplier register with AI fields, test-data policy, log review, incident procedure (three separate assessments: security incident, data breach, Cbw), RACI, training record | `beleid/` |
@@ -83,9 +83,9 @@ mendix app create --target-version 11.18 --app-name ZorgApp --output-dir ~/work/
 # 4. Install the harness into it: you answer every choice, there are no defaults
 ~/Mendix/nen7510-harness/bin/setup ~/work/zorg-app
 
-# 5. Check, and generate your development dossier
+# 5. Record the bootstrap baseline (red on a blank app: expected), and generate your development dossier
 cd ~/work/zorg-app
-checks/check.sh
+mkdir -p docs/bootstrap && checks/check.sh --json docs/bootstrap/baseline.json
 tools/dossier
 ```
 
@@ -150,6 +150,10 @@ People own intent, approval, merges and releases. The agent drafts, builds, chec
                 signs off)   CLI)       until green)       role)                        1–2 people)
 ```
 
+0. **Bootstrap** (once, from install to the first green check). A blank or existing app cannot be green before the first AI change: the identity entity you named at setup does not exist yet, and the security baseline is not built. So the start is a recorded stage, not an exception:
+   - **Record the baseline** right after setup: `checks/check.sh --json docs/bootstrap/baseline.json` (exit 1 is expected), committed with the harness install in the first critical-tier pull request. That file is the evidence of where the app started.
+   - **Allowed scope until the first green full check:** only what an accepted `docs/intent.md` and signed-off `docs/spec.md` ask for (domain model, identity entity, roles and access, logging) and closing baseline findings. Not allowed: exceptions to get green, removing `[NEN7513]` tags, changing `checks/`, CI or `keuzes.md`.
+   - **Exit:** the first full `checks/check.sh` without errors. From then on step 4 applies to every change. NEN013 decisions and exceptions wait for a person in `docs/open-besluiten.md` and keep blocking merge and release; nothing merges or releases red, bootstrap included.
 1. **Intent.** The agent drafts `docs/intent.md` (who, what, why, risk tier). A person accepts it or closes it.
 2. **Spec.** The `intent-spec` skill writes `docs/spec.md`. Its sections are mandatory, so security, privacy and logging are decided before the build:
    - access matrix: roles × entities, with the XPath scope;
@@ -164,7 +168,7 @@ People own intent, approval, merges and releases. The agent drafts, builds, chec
 5. **Verify, by someone else.** The builder does not test its own work (four-eyes, 8.25/8.29). The `verify` skill hands the change to the `tester` agent, which works from the spec with a fresh context: it writes synthetic users and seed data in `tests/verify/`, starts a throw-away copy with `tools/acceptance --serve`, walks every role in a browser (a patient without or with an ended treatment relationship must stay invisible, also through search, direct URLs and APIs; opening a record must write an inzage event), stops the app and writes `docs/verify/report.md` with the model signature it tested. The Stop hook does not let the builder finish a model change without a current report from the tester (passed; or partial or blocked, written up as "not verified"). Without any tester report "not verified" is no way out: the hook sends the builder back up to six times and then writes "NIET GEVERIFIEERD: geen tester-run" into `DONE.md` itself. A tester still running in the background lets the turn end without counting a try, so its hand-back can arrive. The report must be byte for byte the one the tester returned (its sha256 is in the tester's reply or, for a background tester, its hand-back message in the session transcript). This is developer verification by a second agent, not independent acceptance: the protected acceptance tests in `tests/acceptance/` and the human release approval stay separate steps. Run the tester in a disposable environment with synthetic data only.
 6. **Pull request.** Small, one intent per branch. AI commits carry `Assisted-by: <tool> <model>`. The PR template asks for the risk tier and the evidence.
 7. **Review.** The tier follows from the paths touched, not from the author. A fresh agent reviews first against `REVIEW.md` (at most five nits). Then one person reviews, or two for tier *critical*, one of them a CODEOWNER.
-8. **Release.** A person approves and deploys. `tools/evidence <version> --approver … --target … --rollback "…"` writes the release evidence and reports four states: evidence generated, evidence complete for the profile, release criteria met (checks passed, acceptance tests passed on exactly this commit, no expired exceptions, and more per profile in `tools/data/profiles.json`), and independently approved (the approver is not an author of the release). It exits 0 only when the release criteria are met; an incomplete pack is still written for investigation. Follow `docs/releasechecklist.md`.
+8. **Release.** A person approves and deploys. `tools/evidence <version> --approver … --target … --rollback "…"` writes the release evidence and reports four states: evidence generated, evidence complete for the profile, release criteria met (checks passed, acceptance tests passed on exactly this commit, no expired exceptions, and more per profile in `tools/data/profiles.json`), and independently approved (the approver is not an author of the release). It exits 0 only when the release criteria are met; an incomplete pack is still written for investigation. A green NEN038 (SSO/MFA) or NEN035 (services with patient data) shows up as **voorbereid** (prepared), not as **in gebruik genomen** (commissioned): that needs proof from the target environment, `--commissioned sso-mfa=<IdP policy export>` and `--commissioned exchange=<receiver approval>`, which go into the pack. Follow `docs/releasechecklist.md`.
 
 **Risk tiers** (`REVIEW.md`):
 
@@ -206,18 +210,18 @@ Rules look at the app's own modules, plus the `NEN7513InzageLog` module even whe
 | NEN020 | error | Excel/CSV export on a grid over dossier data (classic grid and Data grid 2) | 8.12, NEN 7513 |
 | NEN021 | error | Test, seed or demo module reachable in production | 8.31, 8.33 |
 | NEN022 | error | Consumed service over `http://` or with a literal password | 8.24, 8.9 |
-| NEN024 | warning | Role design that widens access (`manageAllRoles` on a non-admin role, guest sharing a clinical module role); `manageAllRoles` only in an app without a clinical role, else NEN037 | 5.15, 5.18 |
+| NEN024 | warning | Role design that widens access (`manageAllRoles` on a non-admin role, guest sharing a clinical module role); `manageAllRoles` only in an app without a clinical role, else NEN037. Also a non-clinical role (privacy officer, manager) that reads every row (no XPath) of an entity linked to the `[PATIENT-IDENTITY]` entity, such as treatment relations or emergency accesses with their free-text reasons | 5.15, 5.18 |
 | NEN026 | error | A user role can create, change or delete inzage-log records | 8.15, NEN 7513 |
 | NEN027 | warning | Microflow marked `[BREAK-THE-GLASS]` (emergency access): listed for CODEOWNER review. NEN012/NEN018 accept such a flow only when it logs the access and takes a reason. | 8.3, break-the-glass |
-| NEN032 | warning | Admin account `MxAdmin` with a password and no after-startup flow that sets or disables it (the CLI cannot read the password itself; the acceptance example and the tester test the default "1" at runtime; the builder runs `tools/set-admin-password`) | 8.5 |
+| NEN032 | warning | Admin account `MxAdmin` with a password and no after-startup flow that sets or disables it (the CLI cannot read the password itself; the acceptance example and the tester test the default "1" at runtime; each environment sets its own at deploy; the model in git is never changed, `tools/acceptance` and `tools/set-admin-password --disposable` randomise it in throw-away copies only) | 8.5 |
 | NEN031 | error | Password hashing other than BCrypt, or strict page URL check off | 8.5, 8.24 |
 | NEN033 | error | Persistent dossier content entity readable by a user role, with or without XPath: the client reads it by id (`mx.data.get`) without an inzage event (found by the proof's data-API test, Dec 2026). Skips non-persistent view entities and the `[PATIENT-IDENTITY]` entity; flags an identity entity with content attributes | 8.3, 8.15, NEN 7513 |
 | NEN034 | error | A page outside the NEN7513InzageLog module shows `InzageEvent.Identificator` (full BSN of every logged view; all six December pilot runs built such an overview). Use the module's `Dossier_Overview`/`Logcontrole_Overview`, or show `IdentificatorWeergave` with a filter | 8.15, 5.34, NEN 7513 |
 | NEN035 | error/warning | REST operations and file exports with patient data: no treatment-relation XPath (`[%CurrentUser%]`) in the flow (error), a REST operation without `{parameter}` that returns a patient list (error), an export without `DeleteAfterDownload` (warning) | 8.3, 8.12, NEN 7512/7513 |
-| NEN036 | error/warning | Field encryption (`field_encryption`, `name_search`): a persistent attribute with a BSN (any entity), date of birth, address/contact details or dossier free text (`[NEN7513]` entities) not marked `[ENCRYPTED]`; an `[ENCRYPTED]` attribute that is not a String; an encrypted BSN without an indexed `<Attr>Hash` blind index; an XPath or sort on an encrypted attribute; a callable microflow that decrypts without logging; an encryption-key constant with a default; a plain BSN passed to the NEN 7513 log. `none-with-reason`: one error `field-encryption` for a person, the rest warnings | 8.24, 5.34 |
-| NEN037 | error | Account management that escalates to patient data (December 2026 proof: the manager had `Administration.Administrator`, made a clinician account and signed in with it). A user role other than the administrator role that holds `Administration.Administrator`; has `manageAllRoles` while a clinical role exists; may grant a clinical role without a `[ROLE-GRANT]` flow it may call that writes a `[ROLE-AUDIT]` record; or manages roles while clinical itself. Also a `[ROLE-AUDIT]` entity a user role may create, change or delete, or that no user role reads | 5.18, 8.2, 8.15 |
+| NEN036 | error/warning | Field encryption (`field_encryption`, `name_search`): a persistent attribute with a BSN (any entity), date of birth, address/contact details or dossier free text (`[NEN7513]` entities) not marked `[ENCRYPTED]`; an `[ENCRYPTED]` attribute that is not a String; an encrypted BSN without an indexed `<Attr>Hash` blind index; an XPath or sort on an encrypted attribute; a callable microflow that decrypts without logging; an encryption-key constant with a default; a plain BSN passed to the NEN 7513 log (identifier or `Zoekvraag`). A type fixed by the interface contract (a DateTime date of birth) may stay when marked `[ENCRYPTED-IN: <Companion>]` with an `[ENCRYPTED]` String companion and a before-commit that clears it. With an encrypted BSN: a log search on `Identificator` that does not hash the entered BSN, and the module's `Dossier_Overview`/`ACT_Dossier_Zoeken` open to a user role (they search and log the typed BSN). `none-with-reason`: one error `field-encryption` for a person, the rest warnings | 8.24, 5.34 |
+| NEN037 | error | Account management that escalates to patient data (December 2026 proof: the manager had `Administration.Administrator`, made a clinician account and signed in with it). A user role other than the administrator role that holds `Administration.Administrator`; has `manageAllRoles` while a clinical role exists; may grant a clinical role without a `[ROLE-GRANT]` flow it may call that writes a `[ROLE-AUDIT]` record; or manages roles while clinical itself. Also a `[ROLE-AUDIT]` entity a user role may create, change or delete, or that no user role reads; and a member (association or attribute) that a `[ROLE-GRANT]` flow changes, such as the care-professional–account link of the relink flow, that a user role may write through entity access (the client API would bypass the audit; pilot 9) | 5.18, 8.2, 8.15 |
 | NEN038 | error | Sign-in outside local test (`idp`, `sso_by_agent`, `mfa`): a local-login gate constant (`LokaalInloggenToegestaan`) that defaults to true; with `sso_by_agent=yes/prepare` no SSO configuration (OIDC/SAML module or `SSO_*` constants) or no gate constant; `sso_by_agent=no` (location `sso`) and `mfa=none-with-reason` (location `mfa`) as one error each that a person clears with an exception. MFA itself is enforced at the IdP (evidence, not lintable) | 8.5, 5.17 |
-| NEN039 | error | NEN 7513 log not tamper-evident with `log_store=app-entity`: no `[LOG-CHAIN]` seal entity, or one without `Volgnummer`/`VorigeHash`/`Hash` or the association to `InzageEvent`, writable by a user role, without a sealing flow that calls HMAC, or without a `[LOG-CHAIN-VERIFY]` flow | 8.15, NEN 7513 |
+| NEN039 | error | NEN 7513 log not tamper-evident with `log_store=app-entity`: no `[LOG-CHAIN]` seal entity, or one without `Volgnummer`/`VorigeHash`/`Hash` or the association to `InzageEvent`, writable by a user role, without a sealing flow that calls HMAC, or without a `[LOG-CHAIN-VERIFY]` flow. Retention: a flow that deletes events must be `[LOG-RETENTION]`, delete the seals sorted on `Volgnummer`, write an HMAC-sealed `[LOG-CHAIN-CHECKPOINT]` (`Volgnummer`, `Hash`, `Zegel`; read by the verify flow, append-only); the module's own clean-up (`OpschonenAan`) not switched on in the model | 8.15, NEN 7513 |
 | BSN001 | error | A 9-digit number that passes the elfproef, near a patient word, in a tracked file (test BSNs starting with 999 pass) | 5.34, 8.33 |
 | SECR001 | error | Secret in a tracked file: private key, cloud or Git token, or a high-entropy password/token assignment (values masked; gitleaks merged when installed) | 5.17, 8.9, 8.12 |
 | VULN001 | error | Known vulnerability (CVSS ≥ 7, HIGH/CRITICAL or unrated) in a JAR, widget or module, from OSV, with the fixed version (full mode) | 8.8 |
@@ -229,6 +233,7 @@ The rule numbers have gaps (NEN023, NEN025, NEN028–NEN030) on purpose: those n
 
 ## 7. Exceptions and the dossier lock file
 - **`checks/exceptions.tsv`** is the exceptions register: rule, target, reason, owner, approver and expiry date.
+  - Setup creates it empty, with the header and instructions, so "no exceptions" is a recorded state, not a missing file.
   - A matching finding is reported as `excepted`, does not fail the run, and shows up as a suppression in SARIF.
   - An expired row (EXC001) or an incomplete row (EXC002) fails the run, and the finding it covered counts again.
   - Typical use: a privacy-officer role that must read every record for log review (NEN015).
@@ -271,7 +276,7 @@ This holds only with the platform settings at the end of this section. Without r
   4. runs the **harness's own copy** of the checks, with the project's exceptions and dossier list.
 - **Hardening.** GitHub Actions are pinned to commit SHAs. AI-looking commits without an `Assisted-by` trailer fail the job.
 - **Secret scan of the history:** gitleaks (pinned) scans every commit of the pull request. GitHub organisations need a free `GITLEAKS_LICENSE` secret (gitleaks.io); personal accounts do not. Accept an old, rotated leak only via `.gitleaksignore` (a CODEOWNER path).
-- **Acceptance tests in CI:** `.github/workflows/nen7510-acceptance.yml` (manual and on release tags) builds the app with the pinned CLI and MxBuild, runs `tools/acceptance` and keeps `tests.json`.
+- **Acceptance tests in CI:** `bin/setup` installs `.github/workflows/nen7510-acceptance.yml` with `vcs_ci=github` (manual and on release tags): it builds the app with the pinned CLI and MxBuild, runs `tools/acceptance` and keeps `tests.json`. GitLab and Azure DevOps have no bundled acceptance job yet (setup says so): run `tools/acceptance` on the release commit in your own release job and keep `tests.json`.
 - **Platform files:**
   - GitHub: `.github/workflows/nen7510-checks.yml` (SARIF to code scanning), and optionally `claude-review.yml`.
   - GitLab: `.gitlab-ci.yml`.
@@ -281,7 +286,7 @@ This holds only with the platform settings at the end of this section. Without r
 **Set this up in your platform** (the harness cannot do it for you):
 - [ ] Branch protection on `main`: pull request required, the check job required by name, code-owner review, resolved conversations, up-to-date branch, also for admins.
 - [ ] Deploy keys and production secrets only in an environment that the default branch alone can use.
-- [ ] `CODEOWNERS` with real handles (setup fills in what you gave it).
+- [ ] `CODEOWNERS` with real handles (setup fills in what you gave it). It covers the model (`*.mpr`, `mprcontents/`), `theme/`, `themesource/`, `widgets/`, `javasource/`, `javascriptsource/`, `vendor/`, `.nen7510-choices`, `keuzes.md`, `checks/` (incl. `dossier-entities.txt` and `exceptions.tsv`), `tests/acceptance/`, CI and tools. Check with a test PR that a model change requests the code owner.
 
 ## 11. Companion module: NEN7513InzageLog
 A separate Mendix module (Marketplace, in preparation; Mendix 11.12+). Until it is on the Marketplace, the harness ships the package: `bin/setup` puts it in `vendor/modules/NEN7513InzageLog.mpk`, and the `inzage-logging` skill imports it with the official CLI. Tested in a realistic healthcare app: 48 of 48 scenario checks passed, including tamper attempts, SIEM outage, retention and 10,000 events, and it imports with 0 errors in 11.12, 11.16 and 11.18. It logs viewing, searching and exchanging of patient data on the server.
@@ -354,8 +359,8 @@ tests/                  fixture apps with planted defects, rule tests, tool test
 ```
 
 ## 15. Testing and updating the harness
-- **`tests/all.sh`** builds two fixture apps with the official CLI, one with a planted defect per rule variant and one clean. It asserts that every rule fires on the first and none on the second, and tests exceptions, JSON and SARIF, the BSN scan, all tools (80 tests) and the Stop hook (54 tests). Use `--no-build` to reuse the fixtures.
-- **Updating a project:** pull the new harness version, then rerun `bin/setup <app> --force` with the same `--set` values (they are listed in `.nen7510-choices`). Commit the changed files and the new `.nen7510-harness` in one critical-tier pull request, and CI then checks against the new version.
+- **`tests/all.sh`** builds two fixture apps with the official CLI, one with a planted defect per rule variant and one clean. It asserts that every rule fires on the first and none on the second, and tests exceptions, JSON and SARIF, the BSN scan (120 check tests), all tools and `bin/setup` (113 tests) and the hooks (56 tests). Use `--no-build` to reuse the fixtures.
+- **Upgrading a project:** pull the new harness version, then run `bin/setup <app> --force --dry-run` with the same `--set` values (they are listed in `.nen7510-choices`) to see what would change, and then without `--dry-run`. `--force` updates only **managed** files (checks and rules, tools, hooks, skills, agents, `AGENTS.md`, `CLAUDE.md`, `REVIEW.md`, CI files, adapters, the companion module, `.nen7510-harness`). It never overwrites **project-owned** files (`docs/`, `beleid/`, acceptance specs and data in `tests/acceptance/`, `tests/verify/` data, the allowlists, `keuzes.md`, `.nen7510-choices`, `CODEOWNERS`, the PR template, `checks/dossier-entities.txt`, `checks/exceptions.tsv`): when the harness version differs, it writes `<file>.new` next to it and lists those at the end. Merge each `.new` by hand and delete it. With unchanged choices `keuzes.md` keeps its original record. Commit the changed files and the new `.nen7510-harness` in one critical-tier pull request, and CI then checks against the new version.
 - **Adding a rule:**
   1. add `template/checks/nen-rules/NENxxx.scm` with a header (control and why);
   2. plant the defect in `tests/fixture/defects.scm`, keep `clean.scm` clean, and add the assertion in `tests/run.sh`;

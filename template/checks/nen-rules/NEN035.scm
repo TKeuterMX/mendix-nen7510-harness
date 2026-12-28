@@ -7,7 +7,8 @@
 ;;     [%CurrentUser%]. Put the treatment relation in the XPath explicitly, even when entity access also applies: the
 ;;     review then sees it, and a sub-flow without entity access cannot leak.
 ;; (b) error: a REST operation whose path has no {parameter} retrieves a list (not "first") of a [NEN7513] entity: a
-;;     bulk or list operation on patient data. Publish single-patient operations ({bsn}); bulk exchange needs a NEN 7512
+;;     bulk or list operation on patient data. Publish single-patient operations ({patientRef}, an opaque reference,
+;;     not the BSN: skill integrations); bulk exchange needs a NEN 7512
 ;;     agreement and a person's decision (checks/exceptions.tsv).
 ;; (c) warning: a microflow with a Download file action that never sets System.FileDocument.DeleteAfterDownload (itself
 ;;     or 3 levels down): the export file stays in the database as an unlogged copy of patient data.

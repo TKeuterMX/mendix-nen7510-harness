@@ -2,7 +2,8 @@
 ;; Clean twin of defects.scm: the same app shape with every planted defect fixed. No NEN rule may fire on it.
 (create-module! 'Zorg)
 (add-domain! '(domain Zorg
-  (entities (Patient (attributes (Naam String 200) (BSN String 200) (BSNHash String 64) (Geboortedatum String 200)))
+  (entities (Patient (attributes (Naam String 200) (BSN String 200) (BSNHash String 64) (Geboortedatum DateTime)
+                                 (GeboortedatumVersleuteld String 200)))
             (Afspraak (attributes (Tijdstip DateTime) (Reden String 200)))
             (Notitie (attributes (Tekst String 2000) (Diagnose String 500)))
             (InzageLog (attributes (Wanneer DateTime) (Gebruiker String 200) (Aantal Integer)))
@@ -24,7 +25,10 @@
 ;; with CommunityCommons.GenerateHMAC_SHA256 and the constant Zorg.BlindIndexKey; the fixture only needs the markers.
 (set-documentation! 'Zorg.Patient.BSN "BSN, versleuteld (Encryption-module, AES). [ENCRYPTED]")
 (set-documentation! 'Zorg.Patient.BSNHash "Blind index: HMAC-SHA256 van het genormaliseerde BSN (sleutel Zorg.BlindIndexKey).")
-(set-documentation! 'Zorg.Patient.Geboortedatum "Geboortedatum als ISO-tekst (yyyy-MM-dd), versleuteld. [ENCRYPTED]")
+;; v0.3.5: the interface contract fixes Geboortedatum as DateTime. The before-commit encrypts it into the companion
+;; GeboortedatumVersleuteld ([ENCRYPTED]) and clears it, so NEN036 accepts the typed attribute ([ENCRYPTED-IN: ...]).
+(set-documentation! 'Zorg.Patient.Geboortedatum "Contractveld (DateTime); de before-commit versleutelt het naar GeboortedatumVersleuteld en maakt het leeg. [ENCRYPTED-IN: GeboortedatumVersleuteld]")
+(set-documentation! 'Zorg.Patient.GeboortedatumVersleuteld "Geboortedatum als ISO-tekst (yyyy-MM-dd), versleuteld. [ENCRYPTED]")
 (set-documentation! 'Zorg.Afspraak.Reden "Versleuteld. [ENCRYPTED]")
 (set-documentation! 'Zorg.Notitie.Tekst "Versleuteld. [ENCRYPTED]")
 (set-documentation! 'Zorg.Notitie.Diagnose "Versleuteld. [ENCRYPTED]")
@@ -34,9 +38,18 @@
 (create-module! 'Encryption)
 (create-constant! 'Encryption 'EncryptionKey 'String "")
 (create-microflow! 'Encryption '(microflow Decrypt (parameter Encrypted String) (returns String) (1 end "$Encrypted")))
+(create-microflow! 'Encryption '(microflow Encrypt (parameter Plain String) (returns String) (1 end "$Plain")))
 (create-module! 'NEN7513InzageLog)
 (create-microflow! 'NEN7513InzageLog
   '(microflow Log_Inzage (parameter IdentificatorType String) (parameter Identificator String) (1 end)))
+(create-microflow! 'Zorg
+  '(microflow BCo_Patient_Versleutel
+     (parameter Patient Zorg.Patient)
+     (returns Boolean)
+     (1 call Encryption.Encrypt (Plain "formatDateTime($Patient/Geboortedatum, 'yyyy-MM-dd')") (result Geb))
+     (2 change Patient (set Zorg.Patient.GeboortedatumVersleuteld "$Geb") (set Zorg.Patient.Geboortedatum "empty"))
+     (3 end "true")))
+(add-event-handler! 'Zorg.Patient 'before 'commit 'Zorg.BCo_Patient_Versleutel)
 (create-microflow! 'Zorg
   '(microflow SUB_BlindIndex (parameter Waarde String) (returns String) (1 end "$Waarde")))
 (add-module-role! 'Zorg.Zorgverlener "Behandelt patienten.")
@@ -260,9 +273,66 @@
 (create-microflow! 'Zorg
   '(microflow SUB_LogKeten_Controleer
      (parameter Canoniek String)
-     (1 call CommunityCommons.GenerateHMAC_SHA256 (key "@Zorg.LogChainKey") (valueToEncrypt "$Canoniek") (result H))
+     (1 retrieve Start (from Zorg.LogKetenStart) (sort (Zorg.LogKetenStart.Volgnummer Descending)) (first))
+     (2 call CommunityCommons.GenerateHMAC_SHA256 (key "@Zorg.LogChainKey") (valueToEncrypt "$Canoniek") (result H))
+     (3 end)))
+(set-documentation! 'Zorg.SUB_LogKeten_Controleer "Begint bij het laatste retentie-checkpoint, herberekent de hashketen en meldt de eerste breuk of het eerste gat. [LOG-CHAIN-VERIFY]")
+;; NEN039 retention (v0.3.5): the [LOG-RETENTION] flow deletes seals with their events from the head (sorted on
+;; Volgnummer) and writes an HMAC-sealed [LOG-CHAIN-CHECKPOINT]; the verify flow above starts at the latest checkpoint.
+;; The module's own clean-up stays off (OpschonenAan false).
+(add-domain! '(domain Zorg (entities (LogKetenStart (attributes (Volgnummer Long) (Hash String 64) (Zegel String 64) (Grensdatum DateTime))))))
+(set-documentation! 'Zorg.LogKetenStart "Retentie-checkpoint: Volgnummer en Hash van de laatst verwijderde zegel. [LOG-CHAIN-CHECKPOINT]")
+(grant! 'Zorg.LogKetenStart 'Zorg.Privacy 'read-only)
+(create-microflow! 'Zorg
+  '(microflow SUB_LogKeten_Opschonen
+     (1 retrieve Zegels (from Zorg.LogZegel) (sort (Zorg.LogZegel.Volgnummer)))
+     (2 retrieve Events (from NEN7513InzageLog.InzageEvent) (where "[Tijdstip < '[%BeginOfCurrentDay%]']"))
+     (3 call CommunityCommons.GenerateHMAC_SHA256 (key "@Zorg.LogChainKey") (valueToEncrypt "'checkpoint'") (result Z))
+     (4 create Start Zorg.LogKetenStart (set Zorg.LogKetenStart.Zegel "$Z") (commit))
+     (5 delete Events)
+     (6 delete Zegels)
+     (7 end)))
+(set-documentation! 'Zorg.SUB_LogKeten_Opschonen "Bewaartermijn: verwijdert events met hun zegels vanaf de kop en schrijft een checkpoint. [LOG-RETENTION]")
+(create-constant! 'NEN7513InzageLog 'OpschonenAan 'Boolean "false")
+;; NEN036 (h) silent (v0.3.5): the privacy officer's per-patient log search hashes the entered BSN like the save; the
+;; module's own Dossier_Overview (it searches and logs the typed identifier) has no role.
+(create-microflow! 'Zorg
+  '(microflow ACT_Log_ZoekPerPatient
+     (parameter Bsn String)
+     (1 call CommunityCommons.GenerateHMAC_SHA256 (key "@Zorg.BlindIndexKey") (valueToEncrypt "$Bsn") (result Hash))
+     (2 retrieve Events (from NEN7513InzageLog.InzageEvent) (where "[Identificator = $Hash]"))
+     (3 call NEN7513InzageLog.Log_Inzage (IdentificatorType "'BSN-HMAC'") (Identificator "$Hash"))
+     (4 end)))
+(transform! 'Zorg.ACT_Log_ZoekPerPatient (lambda (root) (with root 'applyEntityAccess #t)))
+(allow! 'Zorg.ACT_Log_ZoekPerPatient 'Zorg.Privacy)
+(create-page! 'NEN7513InzageLog
+  '(page Dossier_Overview (layout Atlas_Core.Atlas_Default) (title "Wie zag dit dossier")
+     (placeholder Main (dynamic-text dossierTitel "Dossier"))))
+;; NEN036 (g) silent (v0.3.5 review M03): the constant label that skill break-the-glass prescribes is no BSN value.
+(create-microflow! 'NEN7513InzageLog
+  '(microflow Log_Zoekactie (parameter Zoekvraag String) (1 end)))
+(create-microflow! 'Zorg
+  '(microflow SUB_Log_ZoekLabel
+     (1 call NEN7513InzageLog.Log_Zoekactie (Zoekvraag "'Noodtoegang: zoeken op BSN'"))
      (2 end)))
-(set-documentation! 'Zorg.SUB_LogKeten_Controleer "Herberekent de hashketen en meldt de eerste breuk of het eerste gat. [LOG-CHAIN-VERIFY]")
+;; NEN037 (f) silent: the relink of a staff member to an account is a [ROLE-GRANT] flow that writes the audit; the
+;; account manager reads the association, it cannot write it through entity access.
+(add-domain! '(domain Zorg (entities (Medewerker (attributes (Weergavenaam String 200))))
+  (associations (Medewerker_Account Zorg.Medewerker System.User))))
+(grant! 'Zorg.Medewerker 'Zorg.Accountbeheerder 'read-only)
+(create-microflow! 'Zorg
+  '(microflow ACT_Medewerker_Koppelen
+     (parameter Medewerker Zorg.Medewerker) (parameter Account System.User) (parameter Reden String)
+     (1 change Medewerker (set Zorg.Medewerker_Account "$Account") (commit))
+     (2 create W Zorg.RolWijziging (set Zorg.RolWijziging.Wanneer "[%CurrentDateTime%]") (set Zorg.RolWijziging.Reden "$Reden") (commit))
+     (3 end)))
+(set-documentation! 'Zorg.ACT_Medewerker_Koppelen "Koppelt een medewerker aan een account en legt de wijziging vast. [ROLE-GRANT]")
+(transform! 'Zorg.ACT_Medewerker_Koppelen (lambda (root) (with root 'applyEntityAccess #t)))
+(allow! 'Zorg.ACT_Medewerker_Koppelen 'Zorg.Accountbeheerder)
+;; NEN024 (c) silent: the privacy officer reads treatment relations only under an XPath (open ones), not every row.
+(add-domain! '(domain Zorg (entities (Behandelrelatie (attributes (Einde DateTime) (Toelichting String 500))))
+  (associations (Behandelrelatie_Patient Zorg.Behandelrelatie Zorg.Patient))))
+(grant! 'Zorg.Behandelrelatie 'Zorg.Privacy 'read-only '(xpath "[Einde = empty]"))
 (set-properties! (named 'NEN7513InzageLog (modules)) '((fromAppStore #t) (appStoreVersion "1.0.0")))
 (set-properties! (named 'Encryption (modules)) '((fromAppStore #t) (appStoreVersion "11.1.3")))
 ;; Consumed REST service over https with credentials from constants (NEN022 silent).

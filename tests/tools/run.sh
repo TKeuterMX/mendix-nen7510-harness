@@ -157,6 +157,7 @@ has "evidence: tested version bound to release commit" "$R/summary.md" "Geteste 
 has "evidence: manifest lists tests.json" "$R/manifest.json" '"name": "tests.json"'
 has "evidence: .gitignore keeps zip out of git" "$R/.gitignore" "^evidence.zip$"
 has "evidence: summary shows acceptance tests" "$R/summary.md" "Status: \*\*geslaagd\*\*. Geslaagd: 12, gefaald: 0"
+has "evidence: green NEN038 counts as voorbereid, not in gebruik" "$R/summary.md" "^\| SSO en MFA bij de identiteitsprovider \| \*\*voorbereid\*\* \| NEN038 groen \| nodig: export"
 has "evidence: summary agent-session table" "$R/summary.md" "^\| 1 \| claude-opus-5-5 \| 7 \| 2 \| 1 \| 2 \|$"
 if python3 -I -B -c 'import sys,zipfile; n=zipfile.ZipFile(sys.argv[1]).namelist(); sys.exit(0 if "agent-sessions/2026-12-05_aaaa1111.json" in n and "agent-sessions/2026-12-09_bbbb2222.json" not in n else 1)' "$R/evidence.zip"
 then row "evidence: zip holds only the sessions of this release" PASS; else row "evidence: zip holds only the sessions of this release" FAIL; fi
@@ -309,6 +310,63 @@ has "kwartaal: open actions with overdue" "$K" "Open: 2, waarvan over de deadlin
 has "kwartaal: management review 9.3 section" "$K" "Directiebeoordeling \(NEN 7510-1 9.3\)"
 has "kwartaal: expired exception counted" "$K" "Verlopen op 2026-12-31: 1"
 expect "kwartaalrapport rejects bad quarter" 2 "2027Q1" -- "$P/tools/kwartaalrapport" --quarter 2027-1
+
+# v0.3.5 (review H06): prepared vs commissioned per external control
+if python3 -I -B - "$repo/template/tools/lib" <<'PY'
+import sys; sys.path.insert(0, sys.argv[1]); import evidence as e
+ch = {"sso_by_agent": "prepare", "mfa": "idp-enforced", "rest_auth_patient_data": "mtls"}
+green = {"findings": []}
+red = {"findings": [{"rule": "NEN035", "severity": "error", "excepted": False}]}
+st = lambda c, k, g: {x["control"]: x["status"] for x in e.commissioning(c, k, g)}
+assert st(ch, green, {}) == {"sso-mfa": "voorbereid", "exchange": "voorbereid"}
+assert st(ch, green, {"exchange": "/tmp/akkoord.pdf"})["exchange"] == "in gebruik genomen"
+assert st(ch, red, {"exchange": "/tmp/akkoord.pdf"})["exchange"] == "niet voorbereid"
+assert st(dict(ch, rest_auth_patient_data="none", sso_by_agent="no"), green, {}) == {"sso-mfa": "niet van toepassing", "exchange": "niet van toepassing"}
+assert st(ch, {"status": "niet uitgevoerd"}, {"sso-mfa": "x"})["sso-mfa"] == "niet voorbereid"
+PY
+then row "evidence: commissioning prepared/commissioned states" PASS; else row "evidence: commissioning prepared/commissioned states" FAIL; fi
+expect "evidence --commissioned rejects an unknown control" 2 "expects sso-mfa=FILE" -- "$P/tools/evidence" v9.9.9 --commissioned idp=x --no-mendix
+
+# v0.3.5 (review H08): the admin password goes into throw-away copies only, never into the committed model
+expect "set-admin-password without --disposable exits 2" 2 "only for a disposable copy" -- "$P/tools/set-admin-password" "$P"
+expect "set-admin-password refuses the project itself" 2 "is the project itself" -- "$P/tools/set-admin-password" --disposable "$P"
+expect "acceptance overlay sets a random admin password in the copy" 0 "transform! \(car \(documents 'ProjectSecurity\)\).*adminPassword \"r-1\"" -- \
+  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import acceptance as a; print(a.overlay_script({}, [], "", (), admin_password="r-1"))' "$P/tools/lib"
+
+# bin/setup (v0.3.5, review M01/F09, H01/F02, H03/F04, F05, L02): multi-word answers round-trip, the installed files per
+# choice, CODEOWNERS covers the model, no machine artefacts, an empty exceptions register, and --force never overwrites
+# a project-owned file.
+SP="$T/setup-app"; mkdir -p "$SP"; git -C "$SP" init -q
+setup_args=(--set ai_tool=claude-code --set model_access=enterprise-zdr --set hosting=mendix-cloud --set vcs_ci=github
+  --set log_store=app-entity --set idp=entra-id --set sso_by_agent=prepare --set mfa=idp-enforced --set rest_auth_patient_data=mtls
+  --set anonymous=no --set review=human-only --set qsm=no --set profile=middel --set rto=4h --set rpo=1h
+  --set field_encryption=bsn+health+contact --set name_search=plain --set identity_entity=Zorg.Patient --set owner=@team-sec
+  --set "owner_product=P. de Wit" --set "owner_security=S. Jansen" --set owner_privacy=@fg --set owner_dev=@dev --set "owner_management=D. van Dijk")
+expect "setup installs non-interactively (exit 0)" 0 "Bootstrap: record the baseline" -- "$repo/bin/setup" "$SP" "${setup_args[@]}"
+has "setup: owner with spaces round-trips into .nen7510-choices" "$SP/.nen7510-choices" "^owner_product=P\. de Wit$"
+has "setup: owner with spaces in keuzes.md" "$SP/keuzes.md" "^\| Directie \(ISMS\) \| D\. van Dijk \|$"
+for f in .github/workflows/nen7510-checks.yml .github/workflows/nen7510-acceptance.yml .github/pull_request_template.md \
+         .github/CODEOWNERS checks/check.sh tools/acceptance .claude/settings.json vendor/modules/NEN7513InzageLog.mpk; do
+  if [ -f "$SP/$f" ]; then row "setup installs $f" PASS; else row "setup installs $f" FAIL; fi
+done
+for pat in '^/\*\.mpr ' '^/mprcontents/ ' '^/theme/ ' '^/javascriptsource/ ' '^/javasource/ ' '^/\.nen7510-choices ' \
+           '^/checks/dossier-entities\.txt ' '^/checks/exceptions\.tsv '; do
+  has "setup: CODEOWNERS covers ${pat#^/}" "$SP/.github/CODEOWNERS" "$pat+@team-sec$"
+done
+if [ -z "$(find "$SP" \( -name __pycache__ -o -name '*.pyc' -o -name .DS_Store \) -print)" ]; then row "setup copies no __pycache__/.pyc/.DS_Store" PASS
+else row "setup copies no __pycache__/.pyc/.DS_Store" FAIL; fi
+has "setup: empty exceptions register with header" "$SP/checks/exceptions.tsv" "^rule	target	reason	owner	approved_by	expires$"
+if [ "$(grep -cv '^#' "$SP/checks/exceptions.tsv")" = 1 ]; then row "setup: exceptions register holds no rows" PASS; else row "setup: exceptions register holds no rows" FAIL; fi
+printf 'Eigen spec van het team\n' >"$SP/docs/spec.md"; printf '# lokaal\n' >>"$SP/tools/model-sig"
+before=$(cd "$SP" && find . -type f ! -path './.git/*' | sort | xargs shasum | shasum)
+expect "setup --force --dry-run lists the managed update" 0 "would update  tools/model-sig" -- "$repo/bin/setup" "$SP" "${setup_args[@]}" --force --dry-run
+after=$(cd "$SP" && find . -type f ! -path './.git/*' | sort | xargs shasum | shasum)
+if [ "$before" = "$after" ]; then row "setup --dry-run writes nothing" PASS; else row "setup --dry-run writes nothing" FAIL; fi
+expect "setup --force keeps a project-owned file, writes .new" 0 "kept     docs/spec.md; harness version in docs/spec.md.new" -- "$repo/bin/setup" "$SP" "${setup_args[@]}" --force
+has "setup --force: project-owned docs/spec.md untouched" "$SP/docs/spec.md" "^Eigen spec van het team$"
+if cmp -s "$SP/docs/spec.md.new" "$repo/template/docs/spec.md" && cmp -s "$SP/tools/model-sig" "$repo/template/tools/model-sig"
+then row "setup --force: .new holds the harness version; managed file updated" PASS
+else row "setup --force: .new holds the harness version; managed file updated" FAIL; fi
 
 # Optional: model inventory with the official Mendix CLI on the defect fixture (read-only)
 if command -v mendix >/dev/null 2>&1 && [ -d "$repo/test-app/defects" ]; then

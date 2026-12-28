@@ -315,6 +315,52 @@
 (add-domain! '(domain Zorg (entities (LogKeten (attributes (Hash String 64))))))
 (set-documentation! 'Zorg.LogKeten "Hashketen. [LOG-CHAIN]")
 (grant! 'Zorg.LogKeten 'Zorg.Beheerder 'read-write 'create-anywhere)
+;; NEN036 [ENCRYPTED-IN] (v0.3.5): a contract-typed date of birth whose companion is not [ENCRYPTED] and that no
+;; before-commit clears.
+(add-attributes! 'Zorg.Afspraak '((Geboortedatum DateTime) (GeboortedatumTekst String 200)))
+(set-documentation! 'Zorg.Afspraak.Geboortedatum "Contractveld. [ENCRYPTED-IN: GeboortedatumTekst]")
+;; NEN036 (h) and (g) Zoekvraag (v0.3.5): a log search on Identificator with the typed BSN (no HMAC) that also logs the
+;; BSN as search terms, and the module's Dossier_Overview open to a user role while the BSN is encrypted (Client).
+(create-microflow! 'NEN7513InzageLog
+  '(microflow Log_Zoekactie (parameter Zoekvraag String) (1 end)))
+(create-microflow! 'Zorg
+  '(microflow SUB_Log_ZoekPatient
+     (parameter Bsn String)
+     (1 retrieve Events (from NEN7513InzageLog.InzageEvent) (where "[Identificator = $Bsn]"))
+     (2 call NEN7513InzageLog.Log_Zoekactie (Zoekvraag "$Bsn"))
+     (3 end)))
+;; NEN036 (g) literal (v0.3.5 review M03): a hard-coded BSN in a literal still fails; a constant label does not.
+(create-microflow! 'Zorg
+  '(microflow SUB_Log_BsnLiteral
+     (1 call NEN7513InzageLog.Log_Zoekactie (Zoekvraag "'Zoeken op 123456782'"))
+     (2 end)))
+(create-page! 'NEN7513InzageLog
+  '(page Dossier_Overview (layout Atlas_Core.Atlas_Default) (title "Wie zag dit dossier")
+     (placeholder Main (dynamic-text dossierTitel "Dossier"))))
+(allow! 'NEN7513InzageLog.Dossier_Overview 'NEN7513InzageLog.Gebruiker)
+;; NEN039 retention (v0.3.5): an unmarked clean-up that deletes events and leaves their seals, no checkpoint entity, and
+;; the module's own clean-up switched on in the model.
+(create-microflow! 'Zorg
+  '(microflow SUB_Log_Opschonen
+     (1 retrieve Events (from NEN7513InzageLog.InzageEvent) (where "[Tijdstip < '[%BeginOfCurrentDay%]']"))
+     (2 delete Events)
+     (3 end)))
+(create-constant! 'NEN7513InzageLog 'OpschonenAan 'Boolean "true")
+;; NEN037 (f) (v0.3.5): the relink flow is [ROLE-GRANT], but Beheerder may write the association through entity access.
+(add-domain! '(domain Zorg (entities (Medewerker (attributes (Weergavenaam String 200))))
+  (associations (Medewerker_Account Zorg.Medewerker System.User))))
+(grant! 'Zorg.Medewerker 'Zorg.Beheerder 'read-only '(members (Zorg.Medewerker_Account read-write)))
+(create-microflow! 'Zorg
+  '(microflow ACT_Medewerker_Koppelen
+     (parameter Medewerker Zorg.Medewerker) (parameter Account System.User)
+     (1 change Medewerker (set Zorg.Medewerker_Account "$Account") (commit))
+     (2 create W Zorg.RolLog (set Zorg.RolLog.Wanneer "[%CurrentDateTime%]") (commit))
+     (3 end)))
+(set-documentation! 'Zorg.ACT_Medewerker_Koppelen "Koppelt een medewerker aan een account. [ROLE-GRANT]")
+;; NEN024 (c) (v0.3.5): the non-clinical Beheerder reads every treatment relation (no XPath), free text included.
+(add-domain! '(domain Zorg (entities (Behandelrelatie (attributes (Toelichting String 500))))
+  (associations (Behandelrelatie_PatientKaart Zorg.Behandelrelatie Zorg.PatientKaart))))
+(grant! 'Zorg.Behandelrelatie 'Zorg.Beheerder 'read-only)
 (set-properties! (named 'NEN7513InzageLog (modules)) '((fromAppStore #t) (appStoreVersion "1.0.0")))
 (set-properties! (named 'Encryption (modules)) '((fromAppStore #t) (appStoreVersion "11.1.3")))
 (save!)

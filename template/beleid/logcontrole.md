@@ -51,3 +51,5 @@ De bewaartermijn van de inzagelog is een eigen besluit. Stel die niet automatisc
 Pas dezelfde termijn toe op de opslag in de app, exports (`docs/logreview/`, CSV), back-ups en doorgestuurde logs (SIEM).
 
 De module `NEN7513InzageLog` staat standaard op 1825 dagen, met de opschoning uit. Dat is een standaardwaarde, geen besluit. Zet de constanten op de gekozen termijn en zet de opschoning pas aan na het besluit hierboven.
+
+Met de hashketen (`log_store=app-entity`) blijft de opschoning van de module altijd uit (`NEN7513InzageLog.OpschonenAan` = false in elke omgeving): die verwijdert events maar niet hun zegels, waarna de controle een breuk meldt. De app schoont op met een eigen `[LOG-RETENTION]`-flow (regel NEN039, skill `inzage-logging`): die verwijdert de oudste zegels samen met hun events, op volgorde van volgnummer, en legt per run een checkpoint vast (laatste verwijderde volgnummer en hash, met een eigen HMAC). De controle begint bij het laatste checkpoint, en het checkpoint gaat mee in het dagelijkse anker. Zet de termijn van die flow op de gekozen bewaartermijn.

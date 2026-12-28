@@ -29,17 +29,19 @@ Two kinds of `[NEN7513]` entity, two kinds of rule. Choose per entity, explicitl
 Rules add up: one read rule without XPath shows every row, whatever the other rules say. So each role gets exactly one read rule on the identity entity, with this XPath:
 
 ```
-[Zorg.Behandelrelatie_Patient/Zorg.Behandelrelatie[Start <= '[%CurrentDateTime%]' and (Einde = empty or Einde > '[%CurrentDateTime%]')]
-   /Zorg.Behandelrelatie_Zorgverlener/Zorg.Zorgverlener
-   /Zorg.Zorgverlener_Account = '[%CurrentUser%]']
-or
-[Zorg.Noodtoegang_Patient/Zorg.Noodtoegang[VerlooptOp > '[%CurrentDateTime%]']
-   /Zorg.Noodtoegang_Account = '[%CurrentUser%]']
+[(Zorg.Behandelrelatie_Patient/Zorg.Behandelrelatie[Start <= '[%CurrentDateTime%]' and (Einde = empty or Einde > '[%CurrentDateTime%]')]
+    /Zorg.Behandelrelatie_Zorgverlener/Zorg.Zorgverlener
+    /Zorg.Zorgverlener_Account = '[%CurrentUser%]')
+ or
+ (Zorg.Noodtoegang_Patient/Zorg.Noodtoegang[VerlooptOp > '[%CurrentDateTime%]']
+    /Zorg.Noodtoegang_Account = '[%CurrentUser%]')]
 ```
+
+One outer predicate, the two paths in parentheses joined by `or`. Two bracketed predicates joined by `or` (`[...] or [...]`) fail `mendix app check` with CE7802 "unexpected text after the constraint" (review v0.3.5; the form above passes on Mendix 11.18 with security level production). With app security off, app check does not report access-rule XPath errors: check after `set-security-level!`.
 
 - The data-source microflow re-reads the patient with entity access, so this same XPath decides access to the content too (skill `inzage-logging`). An XPath read rule on a content entity is not enough: it limits which rows, not whether the read is logged.
 - Content is written through a callable save microflow (entity access on, re-reads the patient) that calls a non-callable sub-microflow; no user role gets write or create on a content entity. On the identity entity, grant write only on the members a role edits; create and delete only to roles that need them.
-- No role reads `Behandelrelatie` or `Noodtoegang` of others, except a privacy-officer role for review.
+- No role reads `Behandelrelatie` or `Noodtoegang` of others, except a privacy-officer role for review, and that role reads only what review needs (proof pilot 9: both apps gave the privacy officer every row, free-text reasons included; NEN024 (c) warns): an XPath that limits the rows (`[Beoordeling = empty]`, a period), member access on the review fields only (who, when, patient reference, reason category; not the clinical free text unless the review needs it), or non-persistent copies built by a review flow that logs the view. The privacy officer never reads dossier content.
 - Never put an `[ENCRYPTED]` attribute in an access-rule XPath (it never matches); use `BSNHash` or an association.
 - Index every attribute and association used in these XPaths (single-attribute index per attribute: `Start`, `Einde`, `VerlooptOp`).
 - Write the grants with the official CLI's security skill: `mendix skills show mendix-security` (`grant!`, `set-entity-access!`, `entity-access-view`). Read `entity-access-view` back after each change.

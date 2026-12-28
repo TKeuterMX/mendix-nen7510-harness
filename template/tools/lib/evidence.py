@@ -357,6 +357,47 @@ def tests_status(raw):
     return out
 
 
+# v0.3.5 (review H06): a green NEN038 (SSO/MFA) or NEN035 (published services with patient data) shows the model is
+# prepared; it does not show that the identity provider enforces MFA for this app or that a receiver accepted the mTLS
+# exchange. "In gebruik genomen" needs a human-supplied record: --commissioned sso-mfa=<tenant policy export> or
+# exchange=<receiver approval>; the file goes into evidence.zip as commissioning/<key>-<name>.
+COMMISSION = (("sso-mfa", "NEN038", "SSO en MFA bij de identiteitsprovider",
+               "export van het IdP-beleid (voorwaardelijke toegang/MFA voor deze app) uit de doelomgeving"),
+              ("exchange", "NEN035", "Gepubliceerde services met patiëntgegevens (mTLS/OAuth)",
+               "akkoord van de ontvanger met certificaat/client-id en een geslaagde uitwisseling in de doelomgeving"))
+
+
+def commissioning(choices, checks, given):
+    """Per external control: niet van toepassing / niet voorbereid / voorbereid / in gebruik genomen."""
+    choices = choices or {}
+    findings = checks.get("findings") if isinstance(checks.get("findings"), list) else None
+    out = []
+    for key, rule, label, needs in COMMISSION:
+        if key == "sso-mfa":
+            applies = choices.get("sso_by_agent") != "no" and choices.get("mfa") != "none-with-reason"
+        else:
+            applies = choices.get("rest_auth_patient_data") not in (None, "", "none")
+        if not applies:
+            out.append({"control": key, "rule": rule, "label": label, "status": "niet van toepassing", "evidence": None,
+                        "needs": needs})
+            continue
+        if findings is None:
+            prepared, why = False, "checks niet uitgevoerd"
+        else:
+            open_f = [f for f in findings if f.get("rule") == rule and f.get("severity") == "error" and not f.get("excepted")]
+            prepared, why = not open_f, ("%s groen" % rule) if not open_f else "%s: %d open fout(en)" % (rule, len(open_f))
+        ev = given.get(key)
+        if ev and prepared:
+            st = "in gebruik genomen"
+        elif prepared:
+            st = "voorbereid"
+        else:
+            st = "niet voorbereid"
+        out.append({"control": key, "rule": rule, "label": label, "status": st, "detail": why,
+                    "evidence": os.path.basename(ev) if ev else None, "needs": needs})
+    return out
+
+
 def load_release_profile(choices):
     """Release criteria of the organisation profile (tools/data/profiles.json, key release_criteria)."""
     prof = (choices or {}).get("profile") or "middel"
@@ -474,8 +515,20 @@ def main(argv=None):
                     "is then not release-eligible")
     ap.add_argument("--inventory", help="reuse a saved model inventory (inventory.json of an earlier run) instead of "
                     "running the official Mendix CLI")
+    ap.add_argument("--commissioned", action="append", default=[], metavar="sso-mfa|exchange=FILE",
+                    help="record that an external control is in use in the target environment, with the proof: "
+                    "sso-mfa=<IdP policy export>, exchange=<receiver approval>; without it a green check counts as "
+                    "'voorbereid' only (repeatable)")
     ap.add_argument("--force", action="store_true", help="overwrite an existing docs/releases/<version>/")
     a = ap.parse_args(argv)
+    given = {}
+    for item in a.commissioned:
+        k, _, path = item.partition("=")
+        if k not in [c[0] for c in COMMISSION] or not path:
+            nl.die("evidence: --commissioned expects sso-mfa=FILE or exchange=FILE, not %r" % item)
+        if not os.path.isfile(path):
+            nl.die("evidence: --commissioned %s: file not found: %s" % (k, path))
+        given[k] = path
     root = nl.project_root()
     if not nl.git_ok(root):
         nl.die("evidence: %s is not a git repository" % root)
@@ -522,6 +575,9 @@ def main(argv=None):
             p = os.path.join(root, src)
             files[name] = open(p, "rb").read() if os.path.isfile(p) else (
                 "# niet aanwezig: %s ontbreekt in het project\n" % src).encode("utf-8")
+        comm = commissioning(choices, checks, given)
+        for k, path in given.items():
+            files["commissioning/%s-%s" % (k, os.path.basename(path))] = open(path, "rb").read()
         tsrc = tests_source(root, a)
         if tsrc:
             files["tests.json"] = open(tsrc, "rb").read()
@@ -554,6 +610,7 @@ def main(argv=None):
                     "exceptions": {"active": sum(1 for e in (exc or []) if not e["expired"]), "expired": len(expired)},
                     "tests": {k: v for k, v in tstat.items() if k != "failed_tests"},
                     "agent_sessions": stot,
+                    "commissioning": comm,
                     "status": status,
                     "complete": status["evidence_complete"] and status["release_criteria_met"]}
         os.makedirs(rd, exist_ok=True)
@@ -662,6 +719,13 @@ def summary(version, rel, prev, cstat, checks, rm, n_diff, ch, exc, inv, man, ma
                      "nulmeting" if n_diff is None else n_diff))
     else:
         L.append("**Niet beschikbaar:** %s. Leg de rolmatrix handmatig vast." % rm.get("reason"))
+    L.append("\n## Ingebruikname externe beveiliging (8.5, 8.21, NEN 7512)\n")
+    L.append("Een groene check betekent **voorbereid** (het model is klaar), niet **in gebruik genomen**: dat vraagt bewijs "
+             "uit de doelomgeving (`tools/evidence --commissioned`).\n")
+    L.append(nl.md_table(["Onderdeel", "Status", "Toelichting", "Bewijs"],
+                         [[c["label"], c["status"] if c["status"] in ("in gebruik genomen", "niet van toepassing") else "**%s**" % c["status"],
+                           c.get("detail") or "", c["evidence"] or ("nodig: " + c["needs"] if c["status"] != "niet van toepassing" else "")]
+                          for c in man.get("commissioning", [])]))
     L.append("\n## Componenten (5.9, 8.8)\n")
     L.append("Mendix-versie: %s. Modules: %d (Marketplace: %d). Widgets: %d. Java-bibliotheken: zie `sbom.json` (CycloneDX 1.5)." % (
         inv.get("mendix_version") or "onbekend", len(inv.get("modules", [])),

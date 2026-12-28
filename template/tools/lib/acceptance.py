@@ -4,7 +4,8 @@ NEN 7510 8.29 (security testing in development and acceptance) and 8.26 (applica
 
 What it does, in order:
  1. copies the app to a throw-away folder (the model in git is never changed);
- 2. applies an overlay to that copy with the official Mendix CLI (`mendix script run`): the users of
+ 2. applies an overlay to that copy with the official Mendix CLI (`mendix script run`): a random password for the
+    built-in administrator (never shown; the model in git keeps its value, so the commit stays clean), the users of
     tests/acceptance/users.json become demo users (password generated, never written), and tests/acceptance/seed.scm,
     if present, adds synthetic data through an after-startup microflow. Both exist only in the copy, so no test code
     reaches production;
@@ -155,9 +156,11 @@ def parse_consts(items):
     return out
 
 
-def overlay_script(data, users, seed, consts=()):
+def overlay_script(data, users, seed, consts=(), admin_password=None):
     entity = data.get("entity", "Administration.Account")
     L = [PREAMBLE, "(set-demo-users! #t)"]
+    if admin_password:   # v0.3.5 (review H08): the random admin password lives only in this throw-away copy, never in git
+        L.append("(transform! (car (documents 'ProjectSecurity)) (lambda (r) (with r 'adminPassword %s)))" % scheme_str(admin_password))
     for name, value in consts:   # only in the throw-away copy; also passed to the runtime as MX_<Module>_<Name>
         # allow-marketplace-writes: a key constant can sit in an imported module (Encryption.EncryptionKey), which the
         # CLI otherwise refuses to change; this copy is thrown away.
@@ -277,14 +280,23 @@ def prepare_and_start(a, mpr, mx, tdir, data, users, passwords, work, logfile):
     seed = open(seed_path, encoding="utf-8").read() if os.path.isfile(seed_path) else ""
     ov = os.path.join(work, "overlay.scm")
     consts = parse_consts(getattr(a, "const", None))
-    open(ov, "w", encoding="utf-8").write(overlay_script(data, users, seed, consts))
+    # The built-in administrator gets a random password in the copy only (AGENTS.md, skill user-lifecycle): the model in
+    # git keeps its value and stays clean. The overlay holds it, so it is written mode 600 and deleted after the run.
+    fd = os.open(ov, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as f:
+        f.write(overlay_script(data, users, seed, consts, admin_password=secrets.token_urlsafe(24) + "aZ7-"))
+    log("beheerderswachtwoord: willekeurig, alleen in de kopie (niet getoond)")
     if consts:
         log("constanten in de kopie: %s" % ", ".join(n for n, _ in consts))
     env = dict(os.environ, DENO_NO_UPDATE_CHECK="1", JAVA_HOME=java_home())
     log("overlay: %d testgebruiker(s)%s (mendix script run)" % (len(users), " + seed.scm" if seed else ""))
-    p = subprocess.run([mx, "script", "run", cmpr, ov, "--value"], env=env, capture_output=True, text=True, timeout=600)
+    try:
+        p = subprocess.run([mx, "script", "run", cmpr, ov, "--value"], env=env, capture_output=True, text=True, timeout=600)
+    finally:
+        os.remove(ov)
     if "app-saved" not in p.stdout:
-        raise Stop("overlay mislukte: %s" % (p.stdout + p.stderr).strip()[-1500:])
+        out = "\n".join(l for l in (p.stdout + p.stderr).splitlines() if "adminPassword" not in l)
+        raise Stop("overlay mislukte: %s" % out.strip()[-1500:])
     log("bouwen (mendix app build)")
     pkg = os.path.join(work, "pkg", "app.zip")
     os.makedirs(os.path.dirname(pkg))
@@ -640,6 +652,7 @@ def main(argv=None):
         # 1-4. Throw-away copy + overlay (demo users, seed), build, start, passwords via the admin API.
         rt = prepare_and_start(a, mpr, mx, tdir, data, users, passwords, work, logfile)
         doc["url"] = rt.url
+        doc["copy_overlay"] = {"admin_password": "random, throw-away copy only", "constants": [n for n, _ in parse_consts(a.const)]}
 
         # 5. Specs.
         uses_pw_test = any("@playwright/test" in open(s, encoding="utf-8").read() for s in specs)

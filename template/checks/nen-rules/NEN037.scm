@@ -15,6 +15,11 @@
 ;;     itself, or a second account of its own, the clinical role and read patient data under its own name.
 ;; Plus (e) per [ROLE-AUDIT] entity: a user role may create, write or delete its records (the audit must be append-only;
 ;; the [ROLE-GRANT] flow writes it without entity access), or no user role can read it (the privacy officer reviews it).
+;; Plus (f) (v0.3.5, proof pilot 9: the Beheerder relinked Zorgverlener and account through the client API, past the
+;; audited relink flow): a member (attribute or association) that a [ROLE-GRANT] flow changes (itself or a callee, 2
+;; levels down; members of the [ROLE-AUDIT] entity excepted) is writable through entity access by a module role a user
+;; role holds. The audited flow is then optional: the client API writes the member without an audit record. The relink
+;; of a person to an account is such a flow ([ROLE-GRANT]: it moves treatment relations, and so patient access).
 ;; Design choice: the clinical grant is allowed only with the audited pattern, not forbidden outright, because specs
 ;; (F9-style "beheerder maakt zorgverleners aan") need someone to onboard clinicians; the audit plus the privacy
 ;; officer's review page make each grant traceable (skill user-lifecycle). Alternative weighed: require four-eyes approval
@@ -23,6 +28,40 @@
 ;; microflow allowedModuleRoles, documentation, Microflows$CreateObjectAction entity; entity accessRules.
 (define nen037-grant-marker "[ROLE-GRANT]")
 (define nen037-audit-marker "[ROLE-AUDIT]")
+;; Members (attribute or association names, strings) a flow or its callees change.
+(define (nen037-changed-members f table depth)
+  (append (map (lambda (c) (nen-str (or (property c 'attribute #f) (property c 'association #f) "")))
+               (descendants f 'Microflows$MemberChange))
+          (if (> depth 0)
+              (nen-append-map (lambda (c) (let ((p (and c (assq c table)))) (if p (nen037-changed-members (cdr p) table (- depth 1)) '())))
+                              (nen-flow-callees f))
+              '())))
+(define (nen037-member-findings grant-flows audit-names held)
+  (let* ((table (nen-flow-table))
+         (managed (nen-filter (lambda (m) (and (not (string=? m ""))
+                                               (not (pair? (nen-filter (lambda (a) (let ((p (string-append (nen-str a) ".")))
+                                                                                     (and (>= (string-length m) (string-length p))
+                                                                                          (string=? (substring m 0 (string-length p)) p))))
+                                                                       audit-names)))))
+                              (nen-append-map (lambda (f) (nen037-changed-members f table 2)) grant-flows))))
+    (if (null? managed) '()
+        (nen-append-map
+         (lambda (e)
+           (nen-append-map
+            (lambda (rule)
+              (let* ((roles (nen-filter (lambda (r) (memq r held)) (property rule 'moduleRoles '())))
+                     (hits (nen-filter (lambda (ma) (and (memq (property ma 'accessRights 'None) '(ReadWrite readwrite read-write))
+                                                         (member (nen-str (or (property ma 'attribute #f) (property ma 'association #f) "")) managed)))
+                                       (part rule 'memberAccesses '()))))
+                (if (or (null? roles) (null? hits)) '()
+                    (list (nen-finding "NEN037" 'error (qualified-name e)
+                                       (string-append (nen-roles-str roles) " may change "
+                                                      (string-join (map (lambda (ma) (nen-str (or (property ma 'attribute #f) (property ma 'association #f)))) hits) ", ")
+                                                      " through entity access (client API), past the audited [ROLE-GRANT] flow that manages it: make the member read-only for every user role (skill user-lifecycle)")
+                                       "5.18/8.15")))))
+            (part e 'accessRules '())))
+         (nen-app-entities)))))
+
 (define (nen037)
   (let* ((sec (element (car (documents 'ProjectSecurity)) 1))
          (admin (nen-str (property sec 'adminUserRoleName "")))
@@ -84,4 +123,6 @@
                                   "role-change audit readable by no user role: give the privacy officer read access and a review page"
                                   "8.15"))
                '()))))
-      audits))))
+      audits)
+     (nen037-member-findings (nen-filter (lambda (f) (nen-has? (property f 'documentation "") nen037-grant-marker)) (nen-docs 'Microflow))
+                             audit-names held))))

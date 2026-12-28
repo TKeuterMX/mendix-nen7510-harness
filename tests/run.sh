@@ -92,7 +92,17 @@ for pat in "NEN010 .*nanoflow data source" "NEN010 .*fail-open" "NEN010 .*logs n
            "NEN037 error Accountbeheer: .*holds Administration.Administrator" "NEN037 error Beheerder: .*may grant clinical role Zorgverlener without" \
            "NEN037 error Zorgverlener: .*may manage all roles.*manages roles and is a clinical role itself" "NEN037 error Zorg.RolLog: role-change audit: .* may create" \
            "NEN038 error Zorg.LokaalInloggenToegestaan: local password login gate defaults to true" "NEN038 error sso: sso_by_agent=yes but no SSO configuration" \
-           "NEN039 error Zorg.LogKeten: log hash chain incomplete: no Integer/Long Volgnummer.*no association.*Zorg.Beheerder may create.*no sealing microflow.*no \\[LOG-CHAIN-VERIFY\\]"; do
+           "NEN039 error Zorg.LogKeten: log hash chain incomplete: no Integer/Long Volgnummer.*no association.*Zorg.Beheerder may create.*no sealing microflow.*no \\[LOG-CHAIN-VERIFY\\]" \
+           "NEN036 error Zorg.Afspraak.Geboortedatum: marked \\[ENCRYPTED-IN: GeboortedatumTekst\\] but companion GeboortedatumTekst is not a String marked \\[ENCRYPTED\\]; no before-commit event handler" \
+           "NEN036 error Zorg.SUB_Log_ZoekPatient: searches NEN7513InzageLog.InzageEvent on Identificator without hashing" \
+           "NEN036 error Zorg.SUB_Log_ZoekPatient: passes \\\$Bsn to the NEN 7513 log.*Zoekvraag" \
+           "NEN036 error Zorg.SUB_Log_BsnLiteral: passes 'Zoeken op 123456782' to the NEN 7513 log" \
+           "NEN036 error NEN7513InzageLog.Dossier_Overview: NEN7513InzageLog.Gebruiker may use the module's per-patient log search" \
+           "NEN039 error Zorg.SUB_Log_Opschonen: log retention breaks the hash chain: not marked \\[LOG-RETENTION\\]; no retrieve of the seals sorted on Volgnummer.*no \\[LOG-CHAIN-CHECKPOINT\\] record.*no HMAC" \
+           "NEN039 error NEN7513InzageLog.InzageEvent: log retention without a \\[LOG-CHAIN-CHECKPOINT\\] entity" \
+           "NEN039 error NEN7513InzageLog.OpschonenAan: the module's own log clean-up is switched on" \
+           "NEN037 error Zorg.Medewerker: Zorg.Beheerder may change Zorg.Medewerker_Account through entity access" \
+           "NEN024 warning Zorg.Behandelrelatie: non-clinical user role Beheerder reads every row"; do
   if grep -qE "^$pat" "$out/defects-full.txt"; then row "variant: ${pat%% *} ${pat#* .\*}" PASS ""
   else row "variant: ${pat%% *} ${pat#* .\*}" FAIL "not in defects output"; fi
 done
