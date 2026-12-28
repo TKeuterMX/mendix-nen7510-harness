@@ -8,7 +8,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/.." && pwd)
 check="$repo/template/checks/check.sh"
 rules="NEN001 NEN002 NEN003 NEN004 NEN005 NEN006 NEN007 NEN008 NEN009 NEN010 NEN011 NEN012 NEN013 NEN014 NEN015 NEN016
- NEN017 NEN018 NEN019 NEN020 NEN021 NEN022 NEN024 NEN026 NEN031 NEN032 NEN033 NEN034 NEN035"
+ NEN017 NEN018 NEN019 NEN020 NEN021 NEN022 NEN024 NEN026 NEN031 NEN032 NEN033 NEN034 NEN035 NEN036 NEN037 NEN038 NEN039"
 fail=0
 now() { python3 -c 'import time; print(time.time())'; }
 secs() { python3 -c "print('%.1fs' % ($2 - $1))"; }
@@ -83,10 +83,50 @@ for pat in "NEN010 .*nanoflow data source" "NEN010 .*fail-open" "NEN010 .*logs n
            "NEN033 .*Zorg.Uitslag: dossier content readable" "NEN033 .*Zorg.PatientKaart: marked \\[PATIENT-IDENTITY\\] but holds" \
            "NEN012 .*DS_Uitslag_ZonderLog: dossier-view marker" "NEN013 .*Zorg.PatientKaart: marked \\[PATIENT-IDENTITY\\] but not listed" \
            "NEN035 .*without a \\{parameter\\} returns a list" "NEN035 .*PRS_Patienten: published REST operation retrieves patient data" \
-           "NEN034 .*Zorg.Inzage_Overzicht: shows"; do
+           "NEN034 .*Zorg.Inzage_Overzicht: shows" \
+           "NEN036 error Zorg.Patient.BSN: persistent attribute holds a BSN" "NEN036 error Zorg.Patient.Geboortedatum: persistent attribute holds a date of birth" \
+           "NEN036 error Zorg.Afspraak.Reden: persistent attribute holds dossier free text" "NEN036 error Zorg.Client.Geboortedatum: marked \\[ENCRYPTED\\] but not a String" \
+           "NEN036 error Zorg.Client.Burgerservicenummer: encrypted BSN without blind index" "NEN036 warning Zorg.Client.Burgerservicenummer: encrypted String shorter" \
+           "NEN036 error Zorg.ACT_Client_Zoek: XPath on encrypted" "NEN036 error Zorg.ACT_Client_Zoek: callable by a user role and decrypts" \
+           "NEN036 error Encryption.EncryptionKey: encryption key constant has a default" "NEN036 error Zorg.SUB_Patient_LogBsn: passes \\\$Patient/BSN to the NEN 7513 log" \
+           "NEN037 error Accountbeheer: .*holds Administration.Administrator" "NEN037 error Beheerder: .*may grant clinical role Zorgverlener without" \
+           "NEN037 error Zorgverlener: .*may manage all roles.*manages roles and is a clinical role itself" "NEN037 error Zorg.RolLog: role-change audit: .* may create" \
+           "NEN038 error Zorg.LokaalInloggenToegestaan: local password login gate defaults to true" "NEN038 error sso: sso_by_agent=yes but no SSO configuration" \
+           "NEN039 error Zorg.LogKeten: log hash chain incomplete: no Integer/Long Volgnummer.*no association.*Zorg.Beheerder may create.*no sealing microflow.*no \\[LOG-CHAIN-VERIFY\\]"; do
   if grep -qE "^$pat" "$out/defects-full.txt"; then row "variant: ${pat%% *} ${pat#* .\*}" PASS ""
   else row "variant: ${pat%% *} ${pat#* .\*}" FAIL "not in defects output"; fi
 done
+
+# NEN036 follows the setup choices in .nen7510-choices. none-with-reason (defects): one error "field-encryption" for a
+# person, the plain-attribute findings become warnings. name_search=exact-hash (clean): the plain Naam is reported.
+printf 'field_encryption=none-with-reason\nname_search=plain\n' >"$repo/test-app/defects/.nen7510-choices"
+"$check" --fast "$repo/test-app/defects" >"$out/fe-none.txt" 2>&1
+rm -f "$repo/test-app/defects/.nen7510-choices"
+if grep -q '^NEN036 error field-encryption: field_encryption=none-with-reason' "$out/fe-none.txt" \
+   && grep -q '^NEN036 warning Zorg.Patient.BSN: persistent attribute holds a BSN' "$out/fe-none.txt" \
+   && ! grep -q '^NEN036 error Zorg.Patient.BSN' "$out/fe-none.txt" && grep -q '^NEN036 error Encryption.EncryptionKey' "$out/fe-none.txt"
+then row "NEN036 none-with-reason: 1 error for a person" PASS "attribute findings as warnings"
+else row "NEN036 none-with-reason: 1 error for a person" FAIL "$(grep '^NEN036' "$out/fe-none.txt" | head -3)"; fi
+printf 'field_encryption=bsn+health\nname_search=exact-hash\n' >"$repo/test-app/clean/.nen7510-choices"
+"$check" --fast "$repo/test-app/clean" >"$out/fe-hash.txt" 2>&1; rc_h=$?
+rm -f "$repo/test-app/clean/.nen7510-choices"
+if [ "$rc_h" = 1 ] && grep -q '^NEN036 error Zorg.Patient.Naam: persistent attribute holds a name' "$out/fe-hash.txt"
+then row "NEN036 name_search=exact-hash: plain Naam fails" PASS ""
+else row "NEN036 name_search=exact-hash: plain Naam fails" FAIL "exit $rc_h"; fi
+
+# NEN038 opt-outs (human decisions at locations sso and mfa) and NEN039 silent with an external log store.
+printf 'sso_by_agent=no\nmfa=none-with-reason\nlog_store=siem\n' >"$repo/test-app/clean/.nen7510-choices"
+"$check" --fast "$repo/test-app/clean" >"$out/sso-no.txt" 2>&1; rc_s=$?
+rm -f "$repo/test-app/clean/.nen7510-choices"
+if [ "$rc_s" = 1 ] && grep -q '^NEN038 error sso: sso_by_agent=no' "$out/sso-no.txt" && grep -q '^NEN038 error mfa: mfa=none-with-reason' "$out/sso-no.txt" \
+   && [ "$(grep -c '^NEN038 ' "$out/sso-no.txt")" = 2 ]
+then row "NEN038 sso=no, mfa=none-with-reason: 2 errors" PASS ""
+else row "NEN038 sso=no, mfa=none-with-reason: 2 errors" FAIL "exit $rc_s; $(grep '^NEN038' "$out/sso-no.txt" | head -3)"; fi
+printf 'log_store=siem\n' >"$repo/test-app/defects/.nen7510-choices"
+"$check" --fast "$repo/test-app/defects" >"$out/log-siem.txt" 2>&1
+rm -f "$repo/test-app/defects/.nen7510-choices"
+if ! grep -q '^NEN039 ' "$out/log-siem.txt" && grep -q '^NEN038 ' "$out/log-siem.txt"; then row "NEN039 silent with log_store=siem" PASS ""
+else row "NEN039 silent with log_store=siem" FAIL "$(grep '^NEN039' "$out/log-siem.txt" | head -2)"; fi
 
 # --json per docs/CONTRACTS.md
 if python3 - "$out/defects-full.json" "$out/clean-full.json" <<'PY'

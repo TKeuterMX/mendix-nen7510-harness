@@ -2,7 +2,7 @@
 ;; Clean twin of defects.scm: the same app shape with every planted defect fixed. No NEN rule may fire on it.
 (create-module! 'Zorg)
 (add-domain! '(domain Zorg
-  (entities (Patient (attributes (Naam String 200) (BSN String 9) (Geboortedatum DateTime)))
+  (entities (Patient (attributes (Naam String 200) (BSN String 200) (BSNHash String 64) (Geboortedatum String 200)))
             (Afspraak (attributes (Tijdstip DateTime) (Reden String 200)))
             (Notitie (attributes (Tekst String 2000) (Diagnose String 500)))
             (InzageLog (attributes (Wanneer DateTime) (Gebruiker String 200) (Aantal Integer)))
@@ -18,6 +18,27 @@
 (set-documentation! 'Zorg.NotitieWeergave "Niet-persistente kopie van een notitie, gevuld door DS_Notitie_Patient (logt de inzage). [NEN7513]")
 (set-documentation! 'Zorg.NoodtoegangAanvraag "Niet-persistent invoerformulier voor noodtoegang (BSN, reden). [NEN7513]")
 (set-documentation! 'Zorg.InzageLog "NEN 7513 log: wie bekeek welke dossiers.")
+;; NEN036 silent (field encryption, skill field-encryption): BSN, date of birth and dossier free text are encrypted
+;; Strings marked [ENCRYPTED]; the BSN has an indexed blind index BSNHash for full-BSN search. Naam stays plain
+;; (name_search=plain, the default). In a real app a before-commit encrypts with Encryption.Encrypt and computes BSNHash
+;; with CommunityCommons.GenerateHMAC_SHA256 and the constant Zorg.BlindIndexKey; the fixture only needs the markers.
+(set-documentation! 'Zorg.Patient.BSN "BSN, versleuteld (Encryption-module, AES). [ENCRYPTED]")
+(set-documentation! 'Zorg.Patient.BSNHash "Blind index: HMAC-SHA256 van het genormaliseerde BSN (sleutel Zorg.BlindIndexKey).")
+(set-documentation! 'Zorg.Patient.Geboortedatum "Geboortedatum als ISO-tekst (yyyy-MM-dd), versleuteld. [ENCRYPTED]")
+(set-documentation! 'Zorg.Afspraak.Reden "Versleuteld. [ENCRYPTED]")
+(set-documentation! 'Zorg.Notitie.Tekst "Versleuteld. [ENCRYPTED]")
+(set-documentation! 'Zorg.Notitie.Diagnose "Versleuteld. [ENCRYPTED]")
+(add-index! 'Zorg.Patient 'BSNHash)
+(create-constant! 'Zorg 'BlindIndexKey 'String "")
+;; Stand-ins for the Marketplace modules Encryption (key constant without a default) and NEN7513InzageLog (Log_Inzage).
+(create-module! 'Encryption)
+(create-constant! 'Encryption 'EncryptionKey 'String "")
+(create-microflow! 'Encryption '(microflow Decrypt (parameter Encrypted String) (returns String) (1 end "$Encrypted")))
+(create-module! 'NEN7513InzageLog)
+(create-microflow! 'NEN7513InzageLog
+  '(microflow Log_Inzage (parameter IdentificatorType String) (parameter Identificator String) (1 end)))
+(create-microflow! 'Zorg
+  '(microflow SUB_BlindIndex (parameter Waarde String) (returns String) (1 end "$Waarde")))
 (add-module-role! 'Zorg.Zorgverlener "Behandelt patienten.")
 (add-module-role! 'Zorg.Beheerder "Beheert de applicatie.")
 (add-user-role! 'Zorgverlener '(System.User Zorg.Zorgverlener))
@@ -65,7 +86,8 @@
      (1 retrieve Notities (from Zorg.Notitie) (where "[Zorg.Notitie_Patient = $Patient]"))
      (2 create-list Lijst Zorg.NotitieWeergave)
      (3 loop N (in Notities)
-        (l1 create W Zorg.NotitieWeergave (set Zorg.NotitieWeergave.Tekst "$N/Tekst") (set Zorg.NotitieWeergave.Diagnose "$N/Diagnose"))
+        (l0 call Encryption.Decrypt (Encrypted "$N/Tekst") (result T))
+        (l1 create W Zorg.NotitieWeergave (set Zorg.NotitieWeergave.Tekst "$T"))
         (l2 change-list Lijst add "$W"))
      (4 end "$Lijst")))
 (create-microflow! 'Zorg
@@ -158,9 +180,11 @@
   '(microflow PRS_Patient_Get
      (parameter bsn String)
      (returns String)
-     (1 retrieve P (from Zorg.Patient) (where "[BSN = $bsn][Zorg.Patient_Behandelaar = '[%CurrentUser%]']") (first))
-     (2 call Zorg.SUB_Dossier_LogInzage (Patient "$P"))
-     (3 end "if $P = empty then '' else $P/Naam")))
+     (1 call Zorg.SUB_BlindIndex (Waarde "$bsn") (result Hash))
+     (2 retrieve P (from Zorg.Patient) (where "[BSNHash = $Hash][Zorg.Patient_Behandelaar = '[%CurrentUser%]']") (first))
+     (3 call Zorg.SUB_Dossier_LogInzage (Patient "$P"))
+     (4 call NEN7513InzageLog.Log_Inzage (IdentificatorType "'BSN-HMAC'") (Identificator "$P/BSNHash"))
+     (5 end "if $P = empty then '' else $P/Naam")))
 (transform! 'Zorg.PRS_Patient_Get (lambda (root) (with root 'applyEntityAccess #t)))
 (allow! 'Zorg.PRS_Patient_Get 'Zorg.Zorgverlener)
 (create-published-rest-service! 'Zorg
@@ -169,14 +193,38 @@
 ;; Secret constant without a default: set per environment.
 (create-constant! 'Zorg 'ApiKey 'String "")
 ;; The NEN 7513 log module (marked as from the Marketplace): users read it at most, so NEN026 stays silent.
-(create-module! 'NEN7513InzageLog)
 (add-domain! '(domain NEN7513InzageLog
   (entities (InzageRegel (attributes (Wie String 200) (Wanneer DateTime) (Wat String 500)))
             (InzageEvent (attributes (Tijdstip DateTime) (Identificator String 9) (IdentificatorWeergave String 20))))))
 (add-module-role! 'NEN7513InzageLog.Lezer "Leest de log (privacy officer).")
 (grant! 'NEN7513InzageLog.InzageRegel 'NEN7513InzageLog.Lezer 'read-only)
 (grant! 'NEN7513InzageLog.InzageEvent 'NEN7513InzageLog.Lezer 'read-only)
-(add-user-role! 'PrivacyOfficer '(System.User NEN7513InzageLog.Lezer))
+(add-module-role! 'Zorg.Privacy "Leest de audit van rolwijzigingen (privacy officer).")
+(add-user-role! 'PrivacyOfficer '(System.User NEN7513InzageLog.Lezer Zorg.Privacy))
+;; NEN037 silent (skill user-lifecycle): the account manager has its own module role, never Administration.Administrator,
+;; is not clinical itself, and may grant the clinical role Zorgverlener only because the [ROLE-GRANT] flow writes every
+;; change to the append-only [ROLE-AUDIT] entity RolWijziging (no user role creates, changes or deletes it; the privacy
+;; officer reads it).
+(add-domain! '(domain Zorg (entities (RolWijziging (attributes (Wanneer DateTime) (DoorGebruiker String 200)
+  (Account String 200) (OudeRollen String 500) (NieuweRollen String 500) (Reden String 500))))))
+(set-documentation! 'Zorg.RolWijziging "Append-only audit van rol- en accountwijzigingen. [ROLE-AUDIT]")
+(grant! 'Zorg.RolWijziging 'Zorg.Privacy 'read-only)
+(add-module-role! 'Zorg.Accountbeheerder "Beheert accounts van zorgverleners via de geauditeerde flow.")
+(add-user-role! 'Accountbeheerder '(System.User Zorg.Accountbeheerder))
+(create-microflow! 'Zorg
+  '(microflow ACT_Account_RolWijzigen
+     (parameter Account String) (parameter NieuweRollen String) (parameter Reden String)
+     (1 create W Zorg.RolWijziging (set Zorg.RolWijziging.Wanneer "[%CurrentDateTime%]")
+        (set Zorg.RolWijziging.DoorGebruiker "$currentUser/Name") (set Zorg.RolWijziging.Account "$Account")
+        (set Zorg.RolWijziging.NieuweRollen "$NieuweRollen") (set Zorg.RolWijziging.Reden "$Reden") (commit))
+     (2 end)))
+(set-documentation! 'Zorg.ACT_Account_RolWijzigen "Kent een rol toe en legt wie, wanneer, welk account, oude en nieuwe rollen en reden vast. [ROLE-GRANT]")
+(allow! 'Zorg.ACT_Account_RolWijzigen 'Zorg.Accountbeheerder)
+(transform! (car (documents 'ProjectSecurity))
+  (lambda (root)
+    (with root 'userRoles
+      (map (lambda (ur) (if (equal? (property ur 'name) "Accountbeheerder") (with ur 'manageableRoles '(Zorgverlener)) ur))
+           (part root 'userRoles)))))
 ;; NEN034 silent: an own log page shows the masked identifier and the time, never Identificator.
 (create-page! 'Zorg
   '(page Inzage_Overzicht (layout Atlas_Core.Atlas_Default) (title "Inzagelog")
@@ -184,7 +232,39 @@
        (list-view eventList (database-source NEN7513InzageLog.InzageEvent)
          (dynamic-text eventBsn "{1}" NEN7513InzageLog.InzageEvent.IdentificatorWeergave)))))
 (allow! 'Zorg.Inzage_Overzicht 'Zorg.Beheerder)
+;; NEN038 silent (skill user-lifecycle, sso_by_agent=yes/prepare): SSO settings as constants without a value (set per
+;; environment) and the local-login gate, default false (local and test set it to true; the after-startup flow
+;; deactivates local accounts when it is false).
+(create-constant! 'Zorg 'SSO_DiscoveryUrl 'String "")
+(create-constant! 'Zorg 'SSO_ClientId 'String "")
+(create-constant! 'Zorg 'SSO_ClientSecret 'String "")
+(create-constant! 'Zorg 'LokaalInloggenToegestaan 'Boolean "false")
+;; NEN039 silent (skill inzage-logging, tamper-evident log): append-only seal entity [LOG-CHAIN] linked to InzageEvent,
+;; a sealing flow that calls the HMAC action and creates seals, and a [LOG-CHAIN-VERIFY] flow that recomputes them.
+;; CommunityCommons is a stand-in for the Marketplace module (its Java action GenerateHMAC_SHA256).
+(create-module! 'CommunityCommons)
+(create-microflow! 'CommunityCommons
+  '(microflow GenerateHMAC_SHA256 (parameter key String) (parameter valueToEncrypt String) (returns String) (1 end "$valueToEncrypt")))
+(create-constant! 'Zorg 'LogChainKey 'String "")
+(add-domain! '(domain Zorg (entities (LogZegel (attributes (Volgnummer Long) (VorigeHash String 64) (Hash String 64))))
+  (associations (LogZegel_InzageEvent Zorg.LogZegel NEN7513InzageLog.InzageEvent))))
+(set-documentation! 'Zorg.LogZegel "Zegel per inzage-event: hashketen over de NEN 7513-log. [LOG-CHAIN]")
+(add-index! 'Zorg.LogZegel 'Volgnummer)
+(grant! 'Zorg.LogZegel 'Zorg.Privacy 'read-only)
+(create-microflow! 'Zorg
+  '(microflow SUB_LogKeten_Verzegel
+     (parameter Vorige String) (parameter Volgnummer Long) (parameter Canoniek String)
+     (1 call CommunityCommons.GenerateHMAC_SHA256 (key "@Zorg.LogChainKey") (valueToEncrypt "toString($Volgnummer) + '|' + $Vorige + '|' + $Canoniek") (result H))
+     (2 create Z Zorg.LogZegel (set Zorg.LogZegel.Volgnummer "$Volgnummer") (set Zorg.LogZegel.VorigeHash "$Vorige") (set Zorg.LogZegel.Hash "$H") (commit))
+     (3 end)))
+(create-microflow! 'Zorg
+  '(microflow SUB_LogKeten_Controleer
+     (parameter Canoniek String)
+     (1 call CommunityCommons.GenerateHMAC_SHA256 (key "@Zorg.LogChainKey") (valueToEncrypt "$Canoniek") (result H))
+     (2 end)))
+(set-documentation! 'Zorg.SUB_LogKeten_Controleer "Herberekent de hashketen en meldt de eerste breuk of het eerste gat. [LOG-CHAIN-VERIFY]")
 (set-properties! (named 'NEN7513InzageLog (modules)) '((fromAppStore #t) (appStoreVersion "1.0.0")))
+(set-properties! (named 'Encryption (modules)) '((fromAppStore #t) (appStoreVersion "11.1.3")))
 ;; Consumed REST service over https with credentials from constants (NEN022 silent).
 (create-constant! 'Zorg 'LabGebruiker 'String "")
 (create-constant! 'Zorg 'LabWachtwoord 'String "")

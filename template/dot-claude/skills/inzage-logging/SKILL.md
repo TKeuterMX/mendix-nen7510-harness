@@ -13,12 +13,12 @@ Strict mode refuses XPath retrieves from the browser, but not reads by object id
 2. For each content entity a page shows, add a **non-persistent view entity** (`NotitieWeergave`) with the attributes the page needs, marked `[NEN7513]`, read-only for the roles that view it. A non-persistent copy or input object (an emergency-access request form) inherits the classification of the data it carries: it is not listed in `checks/dossier-entities.txt` and needs no NEN013 decision, so do not park it in `docs/open-besluiten.md`.
 3. A **data-source microflow** (`DS_Notitie_Patient`, parameter `Patient`, returns a list of `NotitieWeergave`), callable by the viewing roles, with entity access ON:
    - re-retrieves the patient by id (`[id = $Patient]`, first): entity access applies the treatment relation or emergency access, so an empty result means no access; return an empty list then;
-   - calls `NEN7513InzageLog.Log_Inzage` once for that patient (error handling Rollback, so no log means no data); `Toelichting` names what was viewed ("Notities"), never the patient's name or BSN (those are in the identifier fields already);
-   - calls a sub-microflow (`SUB_NotitieWeergave_Maak`) with **no user role and entity access off** that retrieves the content over the patient and copies it into view objects;
+   - calls `NEN7513InzageLog.Log_Inzage` once for that patient (error handling Rollback, so no log means no data); `Toelichting` names what was viewed ("Notities"), never the patient's name or BSN (those are in the identifier fields already). The identifier is the BSN's blind index (`$P/BSNHash`, type `'BSN-HMAC'`), never the BSN itself: the log sits in the same database backup (skill `field-encryption`, NEN036);
+   - calls a sub-microflow (`SUB_NotitieWeergave_Maak`) with **no user role and entity access off** that retrieves the content over the patient and copies it into view objects, decrypting each `[ENCRYPTED]` attribute with `Encryption.Decrypt` on the way (the only place a page's dossier data is decrypted, so every decrypt is logged);
    - has `[DOSSIER-VIEW]` in its documentation. NEN012 accepts its sub-microflow only when the marked flow applies entity access, logs and returns a non-persistent entity.
 4. The page uses that microflow as its data source (list view, Data grid 2, or a data view on a `DossierWeergave` with associated copies). Never a database or XPath source on a `[NEN7513]` entity (NEN009).
 5. Edits go the same way: the page edits a non-persistent copy, a callable save microflow (entity access on) re-checks the patient and calls a non-callable sub-microflow that writes the content entity.
-6. A search microflow calls `NEN7513InzageLog.Log_Zoekactie` with the search terms and the patients in the result.
+6. A search microflow calls `NEN7513InzageLog.Log_Zoekactie` with the search terms and the patients in the result (their `BSNHash` values, comma-separated). Never put a BSN in the search terms: write what was searched (`'Zoeken op BSN'`). A BSN search retrieves on the blind index (skill `field-encryption`).
 7. A service that sends patient data calls `NEN7513InzageLog.Log_Uitwisseling` with the receiving party and trace id.
 8. Logging happens in microflows only, never in nanoflows or JavaScript: the client could skip it.
 
@@ -33,14 +33,15 @@ Build it with the official Mendix CLI in one `apply` (names are examples):
    (1 retrieve Notities (from Zorg.Notitie) (where "[Zorg.Notitie_Patient = $Patient]"))
    (2 create-list Lijst Zorg.NotitieWeergave)
    (3 loop N (in Notities)
-      (l1 create W Zorg.NotitieWeergave (set Zorg.NotitieWeergave.Datum "$N/Datum") (set Zorg.NotitieWeergave.Tekst "$N/Tekst"))
+      (l0 call Encryption.Decrypt (Encrypted "$N/Tekst") (result T))
+      (l1 create W Zorg.NotitieWeergave (set Zorg.NotitieWeergave.Datum "$N/Datum") (set Zorg.NotitieWeergave.Tekst "$T"))
       (l2 change-list Lijst add "$W"))
    (4 end "$Lijst")))
 (create-microflow! 'Zorg '(microflow DS_Notitie_Patient
    (parameter Patient Zorg.Patient) (returns (list Zorg.NotitieWeergave))
    (1 retrieve P (from Zorg.Patient) (where "[id = $Patient]") (first))
    (2 decision "$P != empty" (true 3) (false 6) (caption "Behandelrelatie?"))
-   (3 call NEN7513InzageLog.Log_Inzage (IdentificatorType "'BSN'") (Identificator "$P/BSN")
+   (3 call NEN7513InzageLog.Log_Inzage (IdentificatorType "'BSN-HMAC'") (Identificator "$P/BSNHash")
       (Autorisatieprotocol "NEN7513InzageLog.ENUM_Autorisatieprotocol.Behandelrelatie") (Toelichting "'Notities'"))
    (4 call Zorg.SUB_NotitieWeergave_Maak (Patient "$P") (result L))
    (5 end "$L")
@@ -57,17 +58,29 @@ Install the module first if the app does not have it: the harness put the packag
 If you cannot use the module, model the event yourself with these fields (NEN 7513 mandatory fields): event code (access / search / exchange), action code (read, create, update, delete), date and time, user id, user role, patient identifier type and identifier, authorisation protocol, source system; and when they apply: treatment-relationship protocol, consent profile, responsible user, search query.
 
 ## Where the log goes (keuzes.md, `log_store`)
-- `app-entity`: the module stores events append-only. No user role may write or delete them; only a privacy-officer role reads them.
+- `app-entity`: the module stores events append-only. No user role may write or delete them; only a privacy-officer role reads them. Seal them in a hash chain (below, NEN039): append-only inside the app does not stop someone with database access.
 - `advanced-audit-trail`: the module commits the event object, and Advanced Audit Trail (paid Mendix add-on) keeps it unchangeable in Kafka/OpenSearch.
 - `siem`: the module forwards each event to the SIEM endpoint configured in constants (no default values).
+
+## Tamper-evident log (`log_store=app-entity`; NEN039)
+Append-only in the app stops users, not someone with database or backup access: they can change or delete rows and nobody would notice. Seal every event in a hash chain, outside the module (the module is a published package; native chaining is planned for its version 1.1):
+1. **Seal entity** in your own module, marked `[LOG-CHAIN]`: `LogZegel` with `Volgnummer` (Long, indexed), `VorigeHash` (String 64), `Hash` (String 64), `GezegeldOp` (DateTime) and an association `LogZegel_InzageEvent` to `NEN7513InzageLog.InzageEvent`. No user role may create, change or delete it; the privacy officer reads it.
+2. **Key** `<Module>.LogChainKey` (String, no default, NEN008), 32+ random characters, different from the encryption and blind-index keys, set per environment and kept out of the database and git (`beleid/cryptografiebeleid.md`). Without the key nobody can recompute a valid chain after an edit.
+3. **Sealing flow**, single-threaded: a scheduled event every minute calls `SUB_LogKeten_Verzegel` (no user role). It retrieves the last seal (sort `Volgnummer` descending, first), then the events without a seal (`[not(Zorg.LogZegel_InzageEvent/Zorg.LogZegel)]`, sorted by `Tijdstip`, then `createdDate`, at most 500), and per event: `Volgnummer` = previous + 1, `VorigeHash` = the previous `Hash` (`'GENESIS'` for the first), `Hash` = `CommunityCommons.GenerateHMAC_SHA256` with the key over `Volgnummer|VorigeHash|canonical`, where canonical joins the event's fields with `|` in a fixed order: `Gebeurteniscode, Actiecode, Tijdstip` (`formatDateTimeUTC($E/Tijdstip, 'yyyy-MM-dd''T''HH:mm:ss.SSS')`), `GebruikerId, GebruikerNaam, GebruikerRol, VerantwoordelijkeGebruiker, IdentificatorType, Identificator, Autorisatieprotocol, Behandelrelatieprotocol, Toestemmingsprofiel, Zoekvraag, Bron, Ontvanger, TraceerId, Toelichting` (empty as `''`). Commit per batch. Sealing after the fact, not inside `Log_Inzage`, avoids two concurrent log calls taking the same number or previous hash.
+4. **Verification flow** marked `[LOG-CHAIN-VERIFY]` (`SUB_LogKeten_Controleer`), called from a privacy-officer page `LogKeten_Controle` and by a daily scheduled event: walk the seals by `Volgnummer` in batches and report the first problem: a gap or duplicate in `Volgnummer`, a `VorigeHash` that is not the previous `Hash`, a recomputed `Hash` that differs (an edited event or seal), a seal whose event is gone (deleted; allowed only before the latest `NEN7513InzageLog.LogOpschoning.Grensdatum` when retention cleanup is on), and events older than 10 minutes without a seal (inserted afterwards, or the sealer is down). Show date and time to the second; log each run with `Log_Gebeurtenis`; a failure goes to the privacy officer as an incident (`beleid/incidentprocedure.md`).
+5. **Anchor** the latest seal outside the database once a day: send `Volgnummer`, `Hash` and the time to a store the database administrators cannot change (the external log store, a write-once bucket, or a mail to the privacy officer's mailbox), so that cutting off the newest events and seals is noticed too. Record where in `beleid/logcontrole.md`.
+6. The tester opens `LogKeten_Controle` after the walk (status OK, seal count = event count) and checks that no user role can change a seal.
+
+When to prefer an external store (`log_store=advanced-audit-trail` or `siem` with write-once retention): when the database administrators are not independent of the people being logged, for large organisations, or when the risk analysis asks for it. The external store is then the tamper-evident copy and NEN039 does not apply; keep the in-app log for the patient's right to know.
 
 ## The patient's right to know, and log review
 Use the module's own pages; do not build a log overview yourself:
 - `NEN7513InzageLog.Dossier_Overview`: "wie heeft dit dossier ingezien", searched per patient identifier and period, for the patient's request (privacy officer, module role `Reviewer`).
 - `NEN7513InzageLog.Logcontrole_Overview`: samples and reviews for log control (8.16; module roles `Reviewer`, `Auditor`).
-Put them in the privacy officer's navigation. If the spec demands an own page (other URL or layout), it shows `IdentificatorWeergave` (masked, `****1234`) and `Tijdstip`, never `Identificator` (the full BSN), and it opens with a filter (patient identifier and period) instead of listing every event. A page outside the module that shows `InzageEvent.Identificator` is an NEN034 error: a full-BSN list of everyone's viewings is itself a new store of patient data that nobody needs.
+Put them in the privacy officer's navigation. With field encryption the log holds the blind index, so `Dossier_Overview` needs the hash as identifier: give the privacy officer a small lookup (non-persistent form with the BSN, a callable microflow that computes the HMAC like the save does, retrieves `NEN7513InzageLog.InzageEvent` with `[Identificator = $Hash]` and a period, and logs that lookup with `Log_Zoekactie`). The module's own BSN entry is on its backlog. If the spec demands an own page (other URL or layout), it shows `IdentificatorWeergave` (masked, `****1234`) and `Tijdstip` as date and time to the second (custom format `dd-MM-yyyy HH:mm:ss`, not the date-only default; NEN 7513 reconstructs a sequence of events), never `Identificator` (the full BSN), and it opens with a filter (patient identifier and period) instead of listing every event. A page outside the module that shows `InzageEvent.Identificator` is an NEN034 error: a full-BSN list of everyone's viewings is itself a new store of patient data that nobody needs.
 
 ## Done when
-- Rules NEN009, NEN010, NEN012, NEN033 and NEN034 pass.
+- Rules NEN009, NEN010, NEN012, NEN033, NEN034, NEN036 and NEN039 pass.
 - The verify walk shows a new log entry after opening a patient, and one for a search; reading an own patient's content entity by guid from the console (`mx.data.get`) is refused.
+- Every log view you build (inzage, role-change audit, emergency-access review) shows date and time to the second, and the app's texts and date formats follow the spec's language (skill `intent-spec`).
 - `beleid/logcontrole.md` names who samples the log and how often (8.16): logging alone does not satisfy NEN 7513.

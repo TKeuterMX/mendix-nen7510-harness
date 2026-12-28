@@ -1,7 +1,7 @@
 """Helpers for on-stop.sh (Python 3 standard library only; run with python3 -I).
 
   stop-lib.py pending <open-besluiten.md>   check output on stdin. Exit 0 when at least one error was parsed and every
-                                            error is a human decision (NEN013, EXC001, EXC002) with an exact row
+                                            error is a human decision (NEN013, EXC001, EXC002, NEN036 field-encryption, NEN038 mfa/sso) with an exact row
                                             (rule and location cells) in the table; else print the open ones, exit 1.
   stop-lib.py digest                        check output on stdin; prints what the agent must read first: the summary,
                                             then every error, then the warnings, at most 40 lines.
@@ -24,6 +24,14 @@ import re
 import sys
 
 HUMAN = ("NEN013", "EXC001", "EXC002")
+# (rule, location) pairs that are a human decision only at that location: NEN036 field-encryption is the setup choice
+# field_encryption=none-with-reason, which a person must accept as an exception (checks/exceptions.tsv); NEN038 mfa and
+# sso are the setup choices mfa=none-with-reason and sso_by_agent=no, the same way.
+HUMAN_AT = {("NEN036", "field-encryption"), ("NEN038", "mfa"), ("NEN038", "sso")}
+
+
+def human(e):
+    return e[0] in HUMAN or tuple(e) in HUMAN_AT
 LINE = re.compile(r"^([A-Z]+[0-9]+) error (\S.*?): ")
 
 
@@ -56,9 +64,9 @@ def pending(path):
         print("no error lines parsed from check.sh output")
         return 1
     rows = decisions(path)
-    open_ = [e for e in errors if e[0] not in HUMAN or e not in rows]
+    open_ = [e for e in errors if not human(e) or e not in rows]
     for code, loc in open_:
-        print("%s %s%s" % (code, loc, "" if code in HUMAN else " (not a human decision: fix it)"))
+        print("%s %s%s" % (code, loc, "" if human((code, loc)) else " (not a human decision: fix it)"))
     return 1 if open_ else 0
 
 

@@ -11,6 +11,18 @@ Loggen alleen is niet genoeg: de organisatie controleert de log actief op onrech
 - Opslag: `log_store` uit `keuzes.md`.
 - Bevindingen gaan naar het incidentproces (`beleid/incidentprocedure.md`).
 
+## De log is aantoonbaar ongewijzigd (hashketen)
+Alleen-toevoegen in de app houdt gebruikers tegen, niet iemand met toegang tot de database of een back-up. Bij `log_store=app-entity` verzegelt de app elk inzage-event in een hashketen (regel NEN039, skill `inzage-logging`): elk zegel heeft een volgnummer zonder gaten en een HMAC-SHA256 over de velden van het event en het vorige zegel, met een sleutel die per omgeving buiten de database staat. Een controle-microflow meldt de eerste breuk, het eerste gat of events zonder zegel.
+
+| Onderdeel | Invulling |
+|---|---|
+| Wie draait de ketencontrole en bekijkt de uitkomst | <privacy officer>, dagelijks automatisch, plus bij elke steekproef |
+| Waar het laatste zegel dagelijks buiten de database wordt vastgelegd (anker) | <bijv. externe logopslag, write-once opslag, mailbox privacy officer> |
+| Wie beheert de ketensleutel (`LogChainKey`) | <security officer>; nooit dezelfde persoon als de databasebeheerder (`beleid/cryptografiebeleid.md`) |
+| Wat bij een breuk | Incident (`beleid/incidentprocedure.md`): bewaar de database, vergelijk met het anker en de back-ups |
+
+Kies een externe, onveranderbare opslag (`log_store=advanced-audit-trail` of een SIEM met write-once bewaring) als databasebeheerders niet onafhankelijk zijn van wie gelogd wordt, of als de risicoanalyse dat vraagt.
+
 ## De log is zelf gevoelig
 Een inzage-event laat zien welke patiënt zorg kreeg, bij welke afdeling, wanneer, en wat er gezocht is. Alleen al de naam van de specialist kan een diagnose verraden (bijvoorbeeld een oncoloog of een psychiater). Noodtoegang bevat vrije tekst met de reden. De log kan dus gezondheidsgegevens bevatten (bijzondere persoonsgegevens, art. 9 AVG): behandel hem zo.
 

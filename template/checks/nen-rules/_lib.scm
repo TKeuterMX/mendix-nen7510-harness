@@ -219,3 +219,12 @@
 ;; Is a flow an accepted break-the-glass or dossier view flow (it covers the sub-microflows it calls)?
 (define (nen-covered? flow table)
   (or (eq? (nen-btg-status flow table) 'accepted) (eq? (nen-view-status flow table) 'accepted)))
+
+;; Clinical roles (NEN024, NEN037): a module role is clinical when an access rule on a dossier entity ([NEN7513]) gives
+;; it read access; a user role is clinical when it holds a clinical module role.
+(define (nen-clinical-module-roles)
+  (nen-append-map (lambda (e) (nen-append-map (lambda (r) (if (nen-rule-reads? r) (property r 'moduleRoles '()) '()))
+                                              (part e 'accessRules '())))
+                  (nen-filter nen-dossier? (nen-app-entities))))
+(define (nen-clinical-user-role? ur clinical-mrs)
+  (pair? (nen-filter (lambda (r) (memq r clinical-mrs)) (property ur 'moduleRoles '()))))

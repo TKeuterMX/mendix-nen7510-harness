@@ -1,6 +1,7 @@
 ;; NEN024 warning - control 5.15 (toegangsbeveiliging) / 5.18 (toegangsrechten): role design that widens access.
-;; (a) A user role other than the administrator role may manage all roles: its users can give anyone any role, the
-;;     clinical ones included. Name the roles it may manage instead.
+;; (a) A user role other than the administrator role may manage all roles: its users can give anyone any role. Name
+;;     the roles it may manage instead. Only when the app has no clinical user role: otherwise that role can hand out
+;;     the clinical role, which NEN037 reports as an error (one finding per role, never both).
 ;; (b) The anonymous (guest) user role shares a module role with a clinical user role (one whose module roles read a
 ;;     [NEN7513] entity). Every change for clinicians then also reaches anonymous visitors. Give the guest its own
 ;;     module role.
@@ -10,14 +11,13 @@
          (admin (nen-str (property sec 'adminUserRoleName "")))
          (guest (and (property sec 'enableGuestAccess #f) (nen-str (property sec 'guestUserRoleName ""))))
          (urs (part sec 'userRoles '()))
-         (clinical-mrs (nen-append-map (lambda (e) (nen-append-map (lambda (r) (if (nen-rule-reads? r) (property r 'moduleRoles '()) '()))
-                                                                     (part e 'accessRules '())))
-                                       (nen-filter nen-dossier? (nen-app-entities))))
+         (clinical-mrs (nen-clinical-module-roles))
+         (any-clinical (pair? (nen-filter (lambda (ur) (nen-clinical-user-role? ur clinical-mrs)) urs)))
          (gur (and guest (named (string->symbol guest) urs))))
     (append
      (nen-append-map
       (lambda (ur)
-        (if (and (property ur 'manageAllRoles #f) (not (string=? (nen-str (property ur 'name)) admin)))
+        (if (and (property ur 'manageAllRoles #f) (not any-clinical) (not (string=? (nen-str (property ur 'name)) admin)))
             (list (nen-finding "NEN024" 'warning (nen-str (property ur 'name))
                                "user role may manage all roles but is not the administrator role: list the roles it may manage" "5.18"))
             '()))

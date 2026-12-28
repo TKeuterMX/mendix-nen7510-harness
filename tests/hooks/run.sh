@@ -156,6 +156,18 @@ printf '#!/bin/sh\necho "SECR001 error config.json: secret"\nexit 1\n' > checks/
 t "secret finding can never be parked" 2 "$(run)"; reset
 printf '#!/bin/sh\necho "CE0106 error Zorg.Flow: no role"\nexit 1\n' > checks/check.sh; printf '| CE0106 | Zorg.Flow | x | y | z | |\n' >> docs/open-besluiten.md
 t "model error is never a human decision" 2 "$(run)"; reset
+# v0.3.4: NEN036 field-encryption (setup chose none-with-reason) waits for a person; a NEN036 attribute finding never.
+printf '#!/bin/sh\necho "NEN036 error field-encryption: field_encryption=none-with-reason (control 8.24)"\nexit 1\n' > checks/check.sh
+printf '| NEN036 | field-encryption | uitzondering | risicoanalyse R7 | 2026-12-27 | |\n' >> docs/open-besluiten.md
+t "NEN036 field-encryption recorded as open decision lets stop" 0 "$(run)"
+printf '#!/bin/sh\necho "NEN036 error Zorg.Patient.BSN: plain BSN (control 8.24)"\nexit 1\n' > checks/check.sh; printf '| NEN036 | Zorg.Patient.BSN | x | y | z | |\n' >> docs/open-besluiten.md
+t "NEN036 on an attribute is never a human decision" 2 "$(run)"; reset
+# NEN038 mfa / sso (setup chose mfa=none-with-reason or sso_by_agent=no) wait for a person; the local-login gate never.
+printf '#!/bin/sh\necho "NEN038 error mfa: mfa=none-with-reason: sign-in without MFA (control 8.5)"\nexit 1\n' > checks/check.sh
+printf '| NEN038 | mfa | uitzondering | risicoanalyse R8 | 2026-12-28 | |\n' >> docs/open-besluiten.md
+t "NEN038 mfa recorded as open decision lets stop" 0 "$(run)"; reset
+printf '#!/bin/sh\necho "NEN038 error Zorg.LokaalInloggenToegestaan: gate defaults to true (control 8.5)"\nexit 1\n' > checks/check.sh; printf '| NEN038 | Zorg.LokaalInloggenToegestaan | x | y | z | |\n' >> docs/open-besluiten.md
+t "NEN038 gate constant is never a human decision" 2 "$(run)"; reset
 
 # Item 4: a lock is not counted as a try (at most 3 in a row); errors are shown before warnings.
 printf '#!/bin/sh\necho "error: The app at x.mpr is already open in another process (123)."\necho "summary: INCOMPLETE"\nexit 2\n' > checks/check.sh; echo z >> App.mpr; reset

@@ -12,9 +12,9 @@ description: Publish or consume REST, OData or other services that carry patient
   - `none`: no published service carries patient data; do not add one without a new choice.
   Basic authentication for non-patient data only over TLS.
 - One patient per call: an operation that returns patient data takes the patient as a path parameter (`patient/{bsn}`). No bulk or list operations on patient entities (NEN035); bulk exchange needs a NEN 7512 agreement and a person's decision.
-- The microflow keeps `applyEntityAccess` on **and** puts the treatment relation in its retrieve explicitly: `[BSN = $bsn][Zorg.Patient_Behandelrelatie/Zorg.Behandelrelatie/Zorg.Behandelrelatie_Account = '[%CurrentUser%]']` (NEN035). Entity access alone is invisible in review, and a sub-flow without it would leak.
+- The microflow keeps `applyEntityAccess` on **and** puts the treatment relation in its retrieve explicitly, on the BSN's blind index (the BSN itself is encrypted, skill `field-encryption`): compute `$Hash` from the normalised `$bsn` like the save does, then `[BSNHash = $Hash][Zorg.Patient_Behandelrelatie/Zorg.Behandelrelatie/Zorg.Behandelrelatie_Account = '[%CurrentUser%]']` (NEN035). Entity access alone is invisible in review, and a sub-flow without it would leak.
 - Each operation is allowed to the narrowest role.
-- An operation that returns patient data calls `NEN7513InzageLog.Log_Uitwisseling` (receiving party, trace id).
+- An operation that returns patient data calls `NEN7513InzageLog.Log_Uitwisseling` (receiving party, trace id; identifier `$P/BSNHash`), and decrypts the fields it returns only after that call (NEN036).
 
 ## File exports (Excel, CSV, PDF)
 - A server-side microflow builds the file: retrieve with the explicit treatment-relation XPath (NEN035), log an exchange per patient (`Log_Uitwisseling`), never a grid's Excel/CSV button on dossier data (NEN020).

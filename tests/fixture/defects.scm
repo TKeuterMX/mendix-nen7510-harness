@@ -206,12 +206,22 @@
   (lambda (root)
     (with root 'authenticationScheme
       (with (property root 'authenticationScheme) 'password '(Rest$StringValue (value "geheim123"))))))
-;; NEN024: a user role that is not the administrator may manage all roles (and Gast shares Zorgverlener, above).
+;; NEN024: Gast shares the clinical module role Zorg.Zorgverlener (above).
+;; NEN037 (privilege escalation through account management): Zorgverlener, a clinical role, may manage all roles (b, d;
+;; NEN024(a) stays silent because the app has a clinical role); Beheerder may grant the clinical role Zorgverlener with
+;; no audited [ROLE-GRANT] flow (c); Accountbeheer holds Administration.Administrator (a); the [ROLE-AUDIT] entity
+;; RolLog is writable by Beheerder (e).
+(add-user-role! 'Accountbeheer '(System.User Administration.Administrator))
 (transform! (car (documents 'ProjectSecurity))
   (lambda (root)
     (with root 'userRoles
-      (map (lambda (ur) (if (equal? (property ur 'name) "Zorgverlener") (with ur 'manageAllRoles #t) ur))
+      (map (lambda (ur) (cond ((equal? (property ur 'name) "Zorgverlener") (with ur 'manageAllRoles #t))
+                              ((equal? (property ur 'name) "Beheerder") (with ur 'manageableRoles '(Zorgverlener)))
+                              (else ur)))
            (part root 'userRoles)))))
+(add-domain! '(domain Zorg (entities (RolLog (attributes (Wanneer DateTime) (Account String 200) (NieuweRollen String 500))))))
+(set-documentation! 'Zorg.RolLog "Audit van rolwijzigingen. [ROLE-AUDIT]")
+(grant! 'Zorg.RolLog 'Zorg.Beheerder 'read-write 'create-anywhere)
 ;; NEN012 + NEN027: a microflow marked [BREAK-THE-GLASS] that takes a reason but logs nothing: the marker alone must not
 ;; silence NEN012 ("break-the-glass marker without logging/reason"); NEN027 lists it for review.
 (create-microflow! 'Zorg
@@ -271,5 +281,40 @@
 ;; NEN031: SHA256 password hashing and the strict page URL check off.
 (set-setting! 'hashAlgorithm 'SHA256)
 (transform! (car (documents 'ProjectSecurity)) (lambda (root) (with root 'strictPageUrlCheck #f)))
+;; NEN036 (field encryption). Plain: Patient.BSN, Patient.Geboortedatum (dob) and Afspraak.Reden (dossier free text)
+;; above. Client: an [ENCRYPTED] BSN without the blind index BurgerservicenummerHash and shorter than 200 (warning), an
+;; [ENCRYPTED] DateTime (not a String), an XPath on the encrypted attribute, a callable flow that decrypts without
+;; logging, the Marketplace key constant Encryption.EncryptionKey with a default, and the plain BSN passed to the log.
+(add-domain! '(domain Zorg (entities (Client (attributes (Burgerservicenummer String 100) (Geboortedatum DateTime))))))
+(set-documentation! 'Zorg.Client.Burgerservicenummer "Versleuteld. [ENCRYPTED]")
+(set-documentation! 'Zorg.Client.Geboortedatum "Versleuteld. [ENCRYPTED]")
+(grant! 'Zorg.Client 'Zorg.Beheerder 'read-only)
+(create-module! 'Encryption)
+(create-constant! 'Encryption 'EncryptionKey 'String "test-only-not-a-real-key-0000000")
+(create-microflow! 'Encryption '(microflow Decrypt (parameter Encrypted String) (returns String) (1 end "$Encrypted")))
+(create-microflow! 'Zorg
+  '(microflow ACT_Client_Zoek
+     (parameter b String)
+     (returns String)
+     (1 retrieve C (from Zorg.Client) (where "[Burgerservicenummer = $b]") (first))
+     (2 call Encryption.Decrypt (Encrypted "$C/Burgerservicenummer") (result Bsn))
+     (3 end "$Bsn")))
+(transform! 'Zorg.ACT_Client_Zoek (lambda (root) (with root 'applyEntityAccess #t)))
+(allow! 'Zorg.ACT_Client_Zoek 'Zorg.Beheerder)
+(create-microflow! 'NEN7513InzageLog
+  '(microflow Log_Inzage (parameter IdentificatorType String) (parameter Identificator String) (1 end)))
+(create-microflow! 'Zorg
+  '(microflow SUB_Patient_LogBsn
+     (parameter Patient Zorg.Patient)
+     (1 call NEN7513InzageLog.Log_Inzage (IdentificatorType "'BSN'") (Identificator "$Patient/BSN"))
+     (2 end)))
+;; NEN038: the local-login gate defaults to true, and no SSO configuration (no OIDC/SAML module, no SSO_* constant).
+(create-constant! 'Zorg 'LokaalInloggenToegestaan 'Boolean "true")
+;; NEN039: a [LOG-CHAIN] entity without Volgnummer, VorigeHash or the association to InzageEvent, writable by Beheerder,
+;; with no sealing flow and no [LOG-CHAIN-VERIFY] flow.
+(add-domain! '(domain Zorg (entities (LogKeten (attributes (Hash String 64))))))
+(set-documentation! 'Zorg.LogKeten "Hashketen. [LOG-CHAIN]")
+(grant! 'Zorg.LogKeten 'Zorg.Beheerder 'read-write 'create-anywhere)
 (set-properties! (named 'NEN7513InzageLog (modules)) '((fromAppStore #t) (appStoreVersion "1.0.0")))
+(set-properties! (named 'Encryption (modules)) '((fromAppStore #t) (appStoreVersion "11.1.3")))
 (save!)

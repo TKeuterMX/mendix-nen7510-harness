@@ -104,11 +104,30 @@ t1=$(date +%s)
 
 # b. NEN rules: all rules in one run; if that run breaks, run each rule alone so one broken rule does not hide the rest.
 rules_dir="$here/nen-rules"
+# Setup choices the rules need (.nen7510-choices; docs/CONTRACTS.md). No file or an unknown value: the strictest
+# (field_encryption=bsn+health+contact, name_search=plain, sso_by_agent=yes, mfa=idp-enforced, log_store=app-entity).
+# NEN036 reads the first two, NEN038 sso_by_agent and mfa, NEN039 log_store.
+choice() { sed -n "s/^$1=//p" "$root/.nen7510-choices" 2>/dev/null | head -1; }
+field_encryption=$(choice field_encryption)
+case "$field_encryption" in bsn+health+contact|bsn+health|none-with-reason) ;; *) field_encryption="bsn+health+contact" ;; esac
+name_search=$(choice name_search)
+case "$name_search" in plain|exact-hash) ;; *) name_search="plain" ;; esac
+sso_by_agent=$(choice sso_by_agent)
+case "$sso_by_agent" in yes|prepare|no) ;; *) sso_by_agent="yes" ;; esac
+mfa=$(choice mfa)
+case "$mfa" in idp-enforced|none-with-reason) ;; *) mfa="idp-enforced" ;; esac
+log_store=$(choice log_store)
+case "$log_store" in app-entity|advanced-audit-trail|siem) ;; *) log_store="app-entity" ;; esac
 run_rules() { # $1 = output file, rest = rule files
   local out="$1"; shift
   local script="$work/rules.scm" f calls=""
   for f in "$@"; do calls="$calls ($(basename "$f" .scm | tr 'A-Z' 'a-z'))"; done
   { echo '(import (scheme base) (scheme char) (mendix))'
+    echo "(define nen-field-encryption \"$field_encryption\")"
+    echo "(define nen-name-search \"$name_search\")"
+    echo "(define nen-sso-by-agent \"$sso_by_agent\")"
+    echo "(define nen-mfa \"$mfa\")"
+    echo "(define nen-log-store \"$log_store\")"
     cat "$rules_dir/_lib.scm" "$@"
     echo '(show (string-append "#modules|" (string-join (map nen-str (nen-module-names)) " ")))'
     echo '(show (string-append "#dossier|" (string-join (map nen-str (nen-dossier-persistent-names)) " ")))'

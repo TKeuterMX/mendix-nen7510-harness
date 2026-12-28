@@ -3,7 +3,7 @@
 A controlled, verifiable development method for AI-assisted Mendix development in Dutch healthcare. It is aligned with **NEN 7510**, takes **NEN 7513** and **NEN 7512** into account, and is supported by automated development controls and audit evidence. Install it into a Mendix app project and you get:
 - **rules the agent follows** (instructions; an agent can still skip them);
 - **local guardrails** (deny rules and hooks). They apply in Claude Code only, and a determined user or creative shell command can get around them;
-- **automated checks on the Mendix model** (30 NEN rules plus scans). They read the model, not runtime behaviour;
+- **automated checks on the Mendix model** (31 NEN rules plus scans). They read the model, not runtime behaviour;
 - **CI checks from a pinned harness version.** A pull request cannot weaken them *if* your platform has branch protection with the check required, CODEOWNERS with real people, and nobody bypasses them as admin. You set that up; the harness cannot;
 - **development evidence** as input for your audit: choices, reviews, check results and release packs. Whether it is enough is up to your organisation and your auditor. Human approvals stay human.
 
@@ -16,7 +16,7 @@ As much as possible is taken off your hands. Where there is a real choice, you m
 **Status:** work in progress (December 2026).
 - **Tooling:** only the official, platform-supported Mendix CLI (`mendix`, 0.9.0-beta). Apps on Mendix 11.12 and later.
 - **Test status:**
-  - 30 model rules (NEN001–NEN035), with one fixture app per defect class.
+  - 34 model rules (NEN001–NEN039), with one fixture app per defect class.
   - 78 tool tests, 11 Stop-hook tests, a real end-to-end acceptance run (6 example specs) and vulnerability/secret-scan tests.
   - All green: `tests/all.sh`.
 
@@ -54,9 +54,9 @@ As much as possible is taken off your hands. Where there is a real choice, you m
 ## 2. What you get
 | Layer | What | Where (in your app project) |
 |---|---|---|
-| **Instructions** | Short rules for the agent, each with its reason and control number. Nine skills with building patterns: access model on the treatment relationship, NEN 7513 inzage logging, break-the-glass, synthetic test data, integrations (NEN 7512), intent → spec, verify, continuity, user lifecycle. A separate `tester` agent that runs the app and tests the builder's work from the spec. | `AGENTS.md`, `CLAUDE.md`, `.claude/skills/`, `.claude/agents/tester.md` |
+| **Instructions** | Short rules for the agent, each with its reason and control number. Ten skills with building patterns: access model on the treatment relationship, NEN 7513 inzage logging, field encryption (backup on the street), break-the-glass, synthetic test data, integrations (NEN 7512), intent → spec, verify, continuity, user lifecycle. A separate `tester` agent that runs the app and tests the builder's work from the spec. | `AGENTS.md`, `CLAUDE.md`, `.claude/skills/`, `.claude/agents/tester.md` |
 | **Enforcement** (Claude Code only) | Deny rules and hooks: no secrets, no real BSNs in prompts, commands or files, no force-push, no push to main, no merge, no edits to checks, CI, tools, acceptance tests or recorded choices. A Stop hook sends the agent back while checks fail (only NEN013 classification and exceptions may wait for a person in `docs/open-besluiten.md`) and while no current tester report exists. | `.claude/settings.json`, `.claude/hooks/` |
-| **Checks** | One command, about 6 seconds on a small app. It runs `mendix app check` with security recommendations, 30 NEN rules on the Mendix model, a BSN scan and a secret scan, and writes text, JSON and SARIF. | `checks/check.sh` |
+| **Checks** | One command, about 6 seconds on a small app. It runs `mendix app check` with security recommendations, 31 NEN rules on the Mendix model, a BSN scan and a secret scan, and writes text, JSON and SARIF. | `checks/check.sh` |
 | **CI and review** | The checks run from the *pinned harness version*, so a PR cannot weaken them once branch protection requires the job (you set that up). A fresh agent reviews first, against risk tiers. CODEOWNERS covers the critical paths, and AI-written commits must carry an `Assisted-by` trailer. | `.github/` (or GitLab / Azure DevOps), `REVIEW.md`, `CODEOWNERS` |
 | **Evidence** | Recorded choices and owners. A generated development dossier (5W+H per control, SoA lines). Per-release evidence packs with hashes. Audit queries with repeatable sampling. A quarterly report for management review. | `keuzes.md`, `tools/`, `docs/` |
 | **Policy templates** (Dutch) | Development policy incl. AI, supplier register with AI fields, test-data policy, log review, incident procedure (three separate assessments: security incident, data breach, Cbw), RACI, training record | `beleid/` |
@@ -108,12 +108,15 @@ To run setup without prompts (for example in a script), pass every choice with `
 | `log_store` | Where is the NEN 7513 inzage log kept? | `app-entity`, `advanced-audit-trail`, `siem` |
 | `idp` | How do staff sign in? | `entra-id`, `other-oidc`, `saml` |
 | `sso_by_agent` | Does the AI agent build the SSO link with that IdP? | `yes`, `prepare` (constants without value, `docs/integrations.md` SSO section, steps for a person), `no` (local accounts, reason in `docs/decisions/`) |
+| `mfa` | Must sign-in outside local test use multi-factor authentication? | `idp-enforced` (recommended: MFA by IdP conditional access; the app refuses a token without MFA in `amr`/`acr` where sent), `none-with-reason` (with `mfa_reason`, a risk-analysis reference; becomes an exception a person approves, NEN038) |
 | `rest_auth_patient_data` | How do published services with patient data authenticate? | `oauth`, `mtls`, `basic-over-tls-with-reason` (weaker; reason in `docs/decisions/`), `none` |
 | `anonymous` | May the app be used without signing in? | `no`, `yes` (with a recorded reason) |
 | `review` | Who reviews every pull request first? | `claude-code-action`, `copilot-review`, `human-only` |
 | `qsm` | Use QSM (paid Mendix add-on)? | `no`, `yes` |
 | `profile` | Which care profile fits the organisation? | `klein`, `middel`, `ziekenhuis` |
 | `rto` / `rpo` | Maximum downtime / data loss | `1h` `4h` `24h` `72h` / `15m` `1h` `24h` |
+| `field_encryption` | Which personal data does the app encrypt per field (backup on the street)? | `bsn+health+contact` (recommended: BSN, date of birth, address and contact details, dossier free text), `bsn+health` (BSN and dossier free text), `none-with-reason` (needs `field_encryption_reason=<risk-analysis reference>`; NEN036 blocks until a person records the exception) |
+| `name_search` | How is the patient name stored? | `plain` (readable: partial name search works, a dump shows names), `exact-hash` (encrypted plus a blind index on the normalised surname: exact surname search only, no partial search, no sort on name) |
 | `identity_entity` | Which entity is the patient identity entity (name, BSN, date of birth only)? | `Module.Entity`, e.g. `Zorg.Patient`; written as `<Entity> identity` into `checks/dossier-entities.txt`, so the agent never parks this decision |
 | `dossier_content` (optional) | Which entities are dossier content, classified now? | `Module.E1,Module.E2`; each written as a line into `checks/dossier-entities.txt`. Not given: the agent proposes them in `docs/open-besluiten.md` and a person decides later |
 | `owner`, `owner_product`, `owner_security`, `owner_privacy`, `owner_dev`, `owner_management` | Who owns what | free text (names or handles) |
@@ -121,6 +124,8 @@ To run setup without prompts (for example in a script), pass every choice with `
 **What the choices change:**
 - **`ai_tool`** decides whether hooks and deny rules apply. Only Claude Code has them; with other tools CI is the hard control.
 - **`vcs_ci`** decides which pipeline is installed.
+- **`field_encryption`** and **`name_search`** decide which attributes NEN036 requires to be encrypted (skill `field-encryption`, Marketplace modules Encryption and Community Commons, keys per environment). A full BSN stays searchable through a keyed blind index; a partial BSN does not.
+- **`sso_by_agent`**, **`mfa`** and **`log_store`** decide what NEN038 and NEN039 require: sign-in outside local test through the IdP with a local-login gate that defaults to off; `sso_by_agent=no` and `mfa=none-with-reason` become exceptions a person approves; with `log_store=app-entity` the app seals the NEN 7513 log in a hash chain (an external store is the tamper-evident copy otherwise).
 - **`hosting`** decides which controls the dossier marks "n.v.t., omdat de leverancier…".
 - **`profile`** sets the frequencies below. They are proposals, so set your own in your ISMS. The profile follows from the organisation; the risk of one app follows from `docs/risicoanalyse.md`, which can raise the bar for that app.
 - **`idp`** records intent, not proof. The evidence for authentication and accounts is: the deployed IdP and app configuration, the policies actually applied (MFA, conditional access), periodic role review, a joiner/mover/leaver process, how temporary and external staff get and lose access, and how service identities are managed. Mendix (platform, SSO module), your infrastructure team (IdP, policies) and the organisation (HR process, role owners) each own a part; record who owns what in `beleid/raci.md`. Skill `user-lifecycle` covers the app side.
@@ -167,7 +172,7 @@ People own intent, approval, merges and releases. The agent drafts, builds, chec
 |---|---|---|
 | exploration | prototypes on a branch that never merges; docs | none |
 | routine | pages, layout, texts, non-patient entities | one person |
-| critical | roles, access rules, XPath, strict mode, security level, logging, break-the-glass, services, custom Java/JavaScript, `keuzes.md`, `.claude/`, `checks/`, CI | two people, one a CODEOWNER |
+| critical | roles, access rules, XPath, strict mode, security level, logging, field encryption and keys, break-the-glass, services, custom Java/JavaScript, `keuzes.md`, `.claude/`, `checks/`, CI | two people, one a CODEOWNER |
 
 ## 6. The checks (rule reference)
 `checks/check.sh [--fast] [--json file] [--sarif file] [app-dir]` exits 0 on pass, 1 on findings and 2 when a part could not run (then the summary says INCOMPLETE, never "0 errors"). It runs:
@@ -201,7 +206,7 @@ Rules look at the app's own modules, plus the `NEN7513InzageLog` module even whe
 | NEN020 | error | Excel/CSV export on a grid over dossier data (classic grid and Data grid 2) | 8.12, NEN 7513 |
 | NEN021 | error | Test, seed or demo module reachable in production | 8.31, 8.33 |
 | NEN022 | error | Consumed service over `http://` or with a literal password | 8.24, 8.9 |
-| NEN024 | warning | Role design that widens access (`manageAllRoles` on a non-admin role, guest sharing a clinical module role) | 5.15, 5.18 |
+| NEN024 | warning | Role design that widens access (`manageAllRoles` on a non-admin role, guest sharing a clinical module role); `manageAllRoles` only in an app without a clinical role, else NEN037 | 5.15, 5.18 |
 | NEN026 | error | A user role can create, change or delete inzage-log records | 8.15, NEN 7513 |
 | NEN027 | warning | Microflow marked `[BREAK-THE-GLASS]` (emergency access): listed for CODEOWNER review. NEN012/NEN018 accept such a flow only when it logs the access and takes a reason. | 8.3, break-the-glass |
 | NEN032 | warning | Admin account `MxAdmin` with a password and no after-startup flow that sets or disables it (the CLI cannot read the password itself; the acceptance example and the tester test the default "1" at runtime; the builder runs `tools/set-admin-password`) | 8.5 |
@@ -209,6 +214,10 @@ Rules look at the app's own modules, plus the `NEN7513InzageLog` module even whe
 | NEN033 | error | Persistent dossier content entity readable by a user role, with or without XPath: the client reads it by id (`mx.data.get`) without an inzage event (found by the proof's data-API test, Dec 2026). Skips non-persistent view entities and the `[PATIENT-IDENTITY]` entity; flags an identity entity with content attributes | 8.3, 8.15, NEN 7513 |
 | NEN034 | error | A page outside the NEN7513InzageLog module shows `InzageEvent.Identificator` (full BSN of every logged view; all six December pilot runs built such an overview). Use the module's `Dossier_Overview`/`Logcontrole_Overview`, or show `IdentificatorWeergave` with a filter | 8.15, 5.34, NEN 7513 |
 | NEN035 | error/warning | REST operations and file exports with patient data: no treatment-relation XPath (`[%CurrentUser%]`) in the flow (error), a REST operation without `{parameter}` that returns a patient list (error), an export without `DeleteAfterDownload` (warning) | 8.3, 8.12, NEN 7512/7513 |
+| NEN036 | error/warning | Field encryption (`field_encryption`, `name_search`): a persistent attribute with a BSN (any entity), date of birth, address/contact details or dossier free text (`[NEN7513]` entities) not marked `[ENCRYPTED]`; an `[ENCRYPTED]` attribute that is not a String; an encrypted BSN without an indexed `<Attr>Hash` blind index; an XPath or sort on an encrypted attribute; a callable microflow that decrypts without logging; an encryption-key constant with a default; a plain BSN passed to the NEN 7513 log. `none-with-reason`: one error `field-encryption` for a person, the rest warnings | 8.24, 5.34 |
+| NEN037 | error | Account management that escalates to patient data (December 2026 proof: the manager had `Administration.Administrator`, made a clinician account and signed in with it). A user role other than the administrator role that holds `Administration.Administrator`; has `manageAllRoles` while a clinical role exists; may grant a clinical role without a `[ROLE-GRANT]` flow it may call that writes a `[ROLE-AUDIT]` record; or manages roles while clinical itself. Also a `[ROLE-AUDIT]` entity a user role may create, change or delete, or that no user role reads | 5.18, 8.2, 8.15 |
+| NEN038 | error | Sign-in outside local test (`idp`, `sso_by_agent`, `mfa`): a local-login gate constant (`LokaalInloggenToegestaan`) that defaults to true; with `sso_by_agent=yes/prepare` no SSO configuration (OIDC/SAML module or `SSO_*` constants) or no gate constant; `sso_by_agent=no` (location `sso`) and `mfa=none-with-reason` (location `mfa`) as one error each that a person clears with an exception. MFA itself is enforced at the IdP (evidence, not lintable) | 8.5, 5.17 |
+| NEN039 | error | NEN 7513 log not tamper-evident with `log_store=app-entity`: no `[LOG-CHAIN]` seal entity, or one without `Volgnummer`/`VorigeHash`/`Hash` or the association to `InzageEvent`, writable by a user role, without a sealing flow that calls HMAC, or without a `[LOG-CHAIN-VERIFY]` flow | 8.15, NEN 7513 |
 | BSN001 | error | A 9-digit number that passes the elfproef, near a patient word, in a tracked file (test BSNs starting with 999 pass) | 5.34, 8.33 |
 | SECR001 | error | Secret in a tracked file: private key, cloud or Git token, or a high-entropy password/token assignment (values masked; gitleaks merged when installed) | 5.17, 8.9, 8.12 |
 | VULN001 | error | Known vulnerability (CVSS ≥ 7, HIGH/CRITICAL or unrated) in a JAR, widget or module, from OSV, with the fixed version (full mode) | 8.8 |
@@ -289,6 +298,8 @@ A separate Mendix module (Marketplace, in preparation; Mendix 11.12+). Until it 
 - **Storage:** `LogStore` is `AppEntity` (default) or `Forward` (asynchronous POST to your SIEM with retry). With Advanced Audit Trail, the commit is captured as well.
 - **Retention:** a scheduled cleanup that deletes only when explicitly switched on, and logs every run. The module's default (1825 days, cleanup off) is a placeholder, not a retention decision: see `beleid/logcontrole.md`.
 
+With field encryption the app passes the BSN's blind index (`BSNHash`, type `BSN-HMAC`) as identifier, never the BSN, because the log sits in the same database backup (NEN036; skill `field-encryption`).
+
 The harness rules NEN009, NEN010, NEN016 and NEN026 expect this module, or your own module with the same shape. The module itself passes all harness checks with 0 errors and 0 warnings.
 
 ## 12. Optional add-ons
@@ -301,6 +312,7 @@ These are stated plainly so that nobody has to find them for you:
 - **Scope.** The harness covers the development side. The ISMS itself, the risk analysis, the full Statement of Applicability, HR, physical security, endpoint management and the pentest stay with the organisation.
 - **Assurance level.** Most controls reach *Configured* or *Implemented*; some are *Verified* by tests. None is *Operationally demonstrated* or *Independently assessed* by the harness alone: that takes your evidence over a period and an auditor. See the levels in [docs/CONTROL-MAP.md](docs/CONTROL-MAP.md).
 - **Local enforcement.** Hooks and deny rules apply only in Claude Code, and can be bypassed through creative shell commands. CI and code-owner review are the hard controls.
+- **Field encryption.** NEN036 checks markers and name patterns, not whether the before-commit really encrypts; the tester's `tools/acceptance --scan-db` checks the seeded BSNs at runtime, on the built-in HSQLDB of the throw-away run only (not Postgres or production). Names (with `name_search=plain`), structured values and attribute names outside the word lists stay readable in a dump. The NEN7513InzageLog module stores what the app passes as identifier: pass the blind index, and its BSN lookup page then needs the hash (backlog).
 - **Patient data without a BSN.** The BSN guard does not catch names, diagnoses, letters or screenshots. Synthetic data, environment separation and the AI processing contract carry that risk.
 - **Evidence completeness and provenance.** Since v0.3.0 a release pack reports four separate states (generated, evidence complete, release criteria met, independently approved) and only counts acceptance results run on the released commit with a clean work tree ([docs/CONTRACTS.md](docs/CONTRACTS.md)). On GitHub, `tests.json` gets a signed build-provenance attestation on release tags. Still open: correspondence between the released commit and the package actually deployed (the deploy step is the customer's), and independent retention of the evidence (store `evidence.zip` outside the repository under the organisation's retention policy).
 - **Checksums are not provenance.** Hashes show that a pack did not change. They do not show who made it, from which inputs, or that the tested build is the deployed one.
@@ -312,6 +324,8 @@ These are stated plainly so that nobody has to find them for you:
   - session timeout and security headers (Portal/runtime settings: use a deployment checklist);
   - whom a workflow task targets;
   - sudo reads inside Java or OQL (review).
+  - whether a break-the-glass lookup logs its not-found branch and answers neutrally (no BSN oracle), and whether the UI language and date formats follow the spec: skills `break-the-glass` and `intent-spec`, tester probes;
+  - whether a clinical role grant needs a second approver: NEN037 sees the audited `[ROLE-GRANT]` flow, not an approval step.
 - **Rule limits:**
   - Association retrieves are judged conservatively: flagged when either end is a dossier entity.
   - The rules read the model, not runtime behaviour: `verify` and the pentest cover that.
@@ -327,7 +341,7 @@ ci/                     GitHub, GitLab, Azure DevOps and Team Server pipelines; 
 adapters/               Copilot and Cursor instructions (point to AGENTS.md)
 template/               what setup installs (dot-claude/ becomes .claude/)
   AGENTS.md CLAUDE.md REVIEW.md
-  dot-claude/           settings.json (deny rules, hooks), hooks/, skills/ (9), agents/tester.md
+  dot-claude/           settings.json (deny rules, hooks), hooks/, skills/ (10), agents/tester.md
   checks/               check.sh, nen-rules/*.scm, report.py, bsn-scan.py, exceptions.tsv, dossier-entities.txt
   tools/                dossier, evidence, audit, kwartaalrapport, acceptance (--serve/--stop), model-sig (+ data/controls.json, data/profiles.json)
   docs/                 intent, spec, components, integrations, uitwisseldossier, risicoanalyse, autorisatiemodel, open-besluiten, decisions, releasechecklist
@@ -336,11 +350,11 @@ template/               what setup installs (dot-claude/ becomes .claude/)
   tests/verify/         the tester agent's own users, seed and browser walks
 docs/                   CONTROL-MAP.md, CONTRACTS.md, MENDIX-CLI-NOTES.md, claude-code-user-settings.md
 tests/                  fixture apps with planted defects, rule tests, tool tests, Stop-hook tests (tests/all.sh)
-  acceptance-runner/    end-to-end run of tools/acceptance on a small patient app (slow; needs MxBuild)
+  acceptance-runner/    end-to-end run of tools/acceptance on a small patient app (slow; needs MxBuild); scan-db.sh proves --scan-db sees a plain BSN
 ```
 
 ## 15. Testing and updating the harness
-- **`tests/all.sh`** builds two fixture apps with the official CLI, one with a planted defect per rule variant and one clean. It asserts that every rule fires on the first and none on the second, and tests exceptions, JSON and SARIF, the BSN scan, all tools (78 tests) and the Stop hook (11 tests). Use `--no-build` to reuse the fixtures.
+- **`tests/all.sh`** builds two fixture apps with the official CLI, one with a planted defect per rule variant and one clean. It asserts that every rule fires on the first and none on the second, and tests exceptions, JSON and SARIF, the BSN scan, all tools (80 tests) and the Stop hook (54 tests). Use `--no-build` to reuse the fixtures.
 - **Updating a project:** pull the new harness version, then rerun `bin/setup <app> --force` with the same `--set` values (they are listed in `.nen7510-choices`). Commit the changed files and the new `.nen7510-harness` in one critical-tier pull request, and CI then checks against the new version.
 - **Adding a rule:**
   1. add `template/checks/nen-rules/NENxxx.scm` with a header (control and why);

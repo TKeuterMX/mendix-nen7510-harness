@@ -22,7 +22,8 @@ Beantwoord elke vraag. Een "ja" vraagt de maatregelen, het bewijs en de vrijgave
 | 6 | Is noodtoegang (break-the-glass) nodig? | | skill `break-the-glass`, NEN012/NEN027 | review van elke noodtoegang binnen de termijn van het profiel | noodtoegang getest: met reden, zonder reden geweigerd, verloopt, gelogd |
 | 7 | Gaat het om minderjarigen of wettelijk vertegenwoordigers? | | `docs/autorisatiemodel.md` | goedgekeurd autorisatiemodel | regels voor vertegenwoordiging getest |
 | 8 | Doet de app automatische aanbevelingen of beslissingen (ook met AI)? | | menselijke beoordeling; AI Act-toets; MDR-toets | besluit over toepasselijkheid AI Act en MDR | besluit vastgelegd; mens beslist |
-| 9 | Hoeveel mensen raakt één incident (patiënten, medewerkers)? | <aantal of orde van grootte> | profiel, monitoring, incidentprocedure | — | — |
+| 9 | Belandt een databasedump, back-up of export buiten de organisatie, wat is dan leesbaar? | <keuze `field_encryption` en `name_search` in `keuzes.md`; bij `none-with-reason`: hier de onderbouwing> | 8.24, skill `field-encryption`, NEN036, `beleid/cryptografiebeleid.md` | databasescan van de tester (geen test-BSN leesbaar); sleutels per omgeving buiten git | NEN036 geslaagd of uitzondering goedgekeurd; sleutels gezet en geroteerd volgens beleid |
+| 10 | Hoeveel mensen raakt één incident (patiënten, medewerkers)? | <aantal of orde van grootte> | profiel, monitoring, incidentprocedure | — | — |
 
 ## 2. Integriteit en beschikbaarheid: bewijs per profiel
 Kies per regel wat voor deze app nodig is. Het profiel geeft de minimale frequentie (README, sectie 4).
@@ -60,5 +61,6 @@ Voorstel voor apps met herleidbare patiëntgegevens. De organisatie stelt ze vas
 ## 4. Restrisico
 | Restrisico | Waarom geaccepteerd | Eigenaar | Geldig tot |
 |---|---|---|---|
+| Voorbeeld: gestructureerde gegevens (afspraaktijden, keuzelijsten, meetwaarden) en, bij `name_search=plain`, namen staan leesbaar in een databasedump | <zoeken en rekenen moeten werken; zonder BSN en vrije tekst beperkt herleidbaar> | <security officer> | <datum> |
 
 Vastgesteld: <naam, functie (eigenaar restrisico), datum>

@@ -8,6 +8,13 @@ A professional may need a patient's data without a treatment relationship, in an
 
 ## Flow
 1. The professional searches a patient they have no relationship with and sees only identifying data (name, date of birth) through a non-persistent object built by the search microflow (the identity entity's read rule does not admit them yet).
+   Every emergency lookup is logged, found or not (step 1a), and the user sees one neutral answer.
+1a. **No BSN oracle.** A December 2026 proof app looked the patient up by BSN, logged nothing when none was found and said "Geen patiënt gevonden met dit BSN": any clinician could probe, unlogged, which BSNs are patients here. So the lookup microflow:
+   - asks the reason before the lookup (or in the same form), not after a hit;
+   - normalises the entered BSN and computes its blind index as the save does (skill `field-encryption`), and retrieves on `[BSNHash = $Hash]`;
+   - logs the attempt before any decision on the result, in every outcome (found, not found, found but refused): `NEN7513InzageLog.Log_Zoekactie` with search terms `'Noodtoegang: zoeken op BSN'` plus the reason (never the BSN itself), the result as the patient's `BSNHash` or empty, and creates a `NoodtoegangPoging` (`Account`, `Tijdstip`, `GevraagdeIdentificator` = the HMAC of the entered BSN, or masked `****1234` without field encryption, `Gevonden`, `Reden`) that no user role may change or delete; the privacy officer reads it;
+   - shows the same neutral message for "no such patient" and "no access" (for example "Geen toegang tot dit dossier mogelijk. Je poging is vastgelegd."), with no different wording, timing branch or page;
+   - the daily review (step 6) also lists not-found attempts per user, so repeated probing stands out; where the risk analysis asks for it, a constant caps attempts per user per hour.
 2. "Noodtoegang" asks for a reason: an enumeration (spoed, waarneming, overig) plus a mandatory text.
 3. A microflow creates `Noodtoegang` (`Patient`, `Account`, `Reden`, `Toelichting`, `GestartOp`, `VerlooptOp` = now + the period in a constant, for example 12 hours).
 4. It calls `NEN7513InzageLog.Log_Inzage` with authorisation protocol "noodtoegang" and the reason.
@@ -20,4 +27,5 @@ The microflow that grants emergency access must find a patient without a relatio
 ## Rules
 - No role may change or delete a `Noodtoegang` except the review fields, which only the privacy-officer role writes.
 - The period is a constant, so the organisation sets it, not the developer.
-- The acceptance tests cover: access granted with a reason, refused without one, gone after expiry, logged every time.
+- The acceptance tests cover: access granted with a reason, refused without one, gone after expiry, logged every time, and a lookup of a BSN that exists nowhere: logged (one `NoodtoegangPoging`/search event more), with the same message as a refused lookup.
+- The checks cannot see whether a not-found branch logs, so the tester probes it (skill `verify`).

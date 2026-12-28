@@ -9,7 +9,7 @@ The tier follows from the paths and documents that a change touches, not from th
 |---|---|---|
 | exploration | prototypes on a branch that never merges; docs | none |
 | routine | pages, layout, texts, non-patient entities, microflows without security impact | one person |
-| critical | user and module roles, entity access rules, XPath constraints, strict mode, security level, inzage logging, break-the-glass, published or consumed services, custom Java/JavaScript, `keuzes.md`, `.claude/`, `checks/`, CI files | two people, one of them a CODEOWNER |
+| critical | user and module roles, entity access rules, XPath constraints, strict mode, security level, inzage logging, field encryption (`[ENCRYPTED]` attributes, blind indexes, key constants, decrypt calls), break-the-glass, published or consumed services, custom Java/JavaScript, `keuzes.md`, `.claude/`, `checks/`, CI files | two people, one of them a CODEOWNER |
 
 ## What counts as a failure here
 - A role can read or change patient data without a treatment relationship.

@@ -2,7 +2,9 @@
 # Install the NEN 7510 harness into a Mendix app project.
 #   bin/setup <project-dir>                      ask every choice (no defaults: each one is a decision)
 #   bin/setup <project-dir> --set key=value ...  non-interactive; missing choices are still asked (identity_entity=Module.Entity too;
-#                                                optional dossier_content=Module.E1,Module.E2: content entities a person classifies now)
+#                                                optional dossier_content=Module.E1,Module.E2: content entities a person classifies now;
+#                                                field_encryption_reason=<risk-analysis reference>, required with field_encryption=none-with-reason;
+#                                                mfa_reason=<risk-analysis reference>, required with mfa=none-with-reason)
 #   bin/setup <project-dir> --force              overwrite harness files that already exist
 # Writes keuzes.md (the recorded choices, audit evidence for NEN 7510 8.25), copies the template, and installs
 # the CI and tool adapter that match the choices. Bash 3.2 compatible (macOS).
@@ -30,13 +32,16 @@ vcs_ci|Waar staat de code en draait de CI?|github=GitHub met GitHub Actions;gitl
 log_store|Waar bewaart u de NEN 7513-inzagelog?|app-entity=In de app (module NEN7513InzageLog, alleen toevoegen, niet wijzigbaar door gebruikers);advanced-audit-trail=Advanced Audit Trail (betaalde Mendix-add-on, onveranderbaar in Kafka/OpenSearch);siem=Doorsturen naar uw SIEM (module stuurt events door)
 idp|Hoe loggen medewerkers in?|entra-id=Microsoft Entra ID (OIDC);other-oidc=Andere OIDC-provider;saml=SAML-provider
 sso_by_agent|Bouwt de AI-agent de SSO-koppeling met die identiteitsprovider?|yes=Ja, volledig (OIDC SSO-module, rollen uit IdP-groepen);prepare=Voorbereiden: constanten zonder waarde, docs/integrations.md en de stappen; een mens rondt de koppeling met de IdP af;no=Nee, lokale accounts (met reden in docs/decisions)
+mfa|Moet inloggen buiten lokaal testen met meerdere factoren (MFA)?|idp-enforced=Ja: MFA afgedwongen bij de identiteitsprovider (voorwaardelijke toegang); de app controleert amr/acr in het token waar de IdP dat meestuurt (aanbevolen, NEN 7510 8.5);none-with-reason=Nee, met verwijzing naar de risicoanalyse (wordt een uitzondering die een mens goedkeurt)
 rest_auth_patient_data|Hoe authenticeren gepubliceerde services (REST, OData) die patiëntgegevens leveren?|oauth=OAuth 2.0 / OIDC client credentials;mtls=Mutual TLS met UZI- of PKIoverheid-certificaten;basic-over-tls-with-reason=HTTP Basic met het eigen account, alleen via TLS, met reden in docs/decisions (zwakker);none=Geen gepubliceerde services met patiëntgegevens
 anonymous|Mag de app anoniem (zonder inloggen) gebruikt worden?|no=Nee;yes=Ja, met reden in docs/decisions (bijv. publiek informatieportaal zonder patiëntdata)
 review|Wie doet de eerste review van elke pull request?|claude-code-action=Claude Code GitHub Action (/code-review en /security-review);copilot-review=GitHub Copilot code review;human-only=Alleen mensen (twee reviewers bij tier critical)
 qsm|Gebruikt u QSM (betaalde Mendix-add-on, Sigrid) voor kwaliteit en o.a. OWASP Top 10-risico'"'"'s?|no=Nee;yes=Ja, als extra stap naast checks/check.sh
 profile|Welk zorgprofiel past bij de organisatie? (bepaalt frequenties van log-review, hercertificering, pentest en hersteltest)|klein=Klein (bijv. huisartsenpraktijk, kleine ggz-aanbieder);middel=Middelgroot (bijv. ggz-instelling, VVT, revalidatie);ziekenhuis=Ziekenhuis of UMC
 rto|Hoe lang mag de app maximaal uit de lucht zijn (RTO)?|1h=1 uur;4h=4 uur;24h=24 uur;72h=72 uur
-rpo|Hoeveel gegevensverlies is maximaal acceptabel (RPO)?|15m=15 minuten;1h=1 uur;24h=24 uur (Mendix Cloud: nachtelijke back-up)'
+rpo|Hoeveel gegevensverlies is maximaal acceptabel (RPO)?|15m=15 minuten;1h=1 uur;24h=24 uur (Mendix Cloud: nachtelijke back-up)
+field_encryption|Welke persoonsgegevens versleutelt de app zelf, per veld (Encryption-module, AES)? Bescherming als een databasedump of back-up op straat belandt; zoeken op een volledig BSN blijft werken (blinde index), zoeken op een deel van een BSN niet.|bsn+health+contact=BSN, geboortedatum, adres- en contactgegevens en vrije tekst van dossierinhoud (aanbevolen);bsn+health=Alleen BSN en vrije tekst van dossierinhoud (geboortedatum en adres leesbaar in een dump);none-with-reason=Geen veldversleuteling, met verwijzing naar de risicoanalyse (wordt een uitzondering die een mens goedkeurt)
+name_search|Hoe bewaart de app de naam van de patiënt?|plain=Leesbaar: zoeken op een deel van de naam werkt, maar een dump toont naam + versleuteld BSN (naam blijft herleidbaar);exact-hash=Versleuteld, met een blinde index op de genormaliseerde achternaam: alleen exact zoeken op achternaam (geen deel-zoeken, geen sorteren op naam)'
 
 value_of() { for kv in $SETS; do case "$kv" in "$1="*) echo "${kv#*=}"; return;; esac; done; }
 RESULT=""
@@ -85,7 +90,7 @@ for c in $CONTENT; do
   printf '%s' "$c" | grep -Eq '^[A-Za-z][A-Za-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*$' || { echo "invalid value dossier_content: $c (expected Module.Entity)" >&2; exit 2; }
   [ "$c" != "$IDENTITY" ] || { echo "invalid value dossier_content: $c is the identity entity" >&2; exit 2; }
 done
-ROWS=""; ENV=""
+ROWS=""; ENV=""; FE_REASON=""
 while IFS= read -r line <&3; do
   [ -z "$line" ] && continue
   key="${line%%|*}"; rest="${line#*|}"; q="${rest%%|*}"; opts="${rest#*|}"
@@ -97,6 +102,26 @@ done 3<<EOF
 $CHOICES
 EOF
 get() { echo "$ENV" | sed -n "s/^$1=//p"; }
+# field_encryption=none-with-reason needs a reference to the risk analysis (for example docs/risicoanalyse.md#R7);
+# NEN036 then reports one error "field-encryption" that a person clears with an exception (checks/exceptions.tsv).
+if [ "$(get field_encryption)" = none-with-reason ]; then
+  FE_REASON="$(value_of field_encryption_reason)"
+  if [ -z "$FE_REASON" ] && [ -t 0 ]; then printf '\nVerwijzing naar de risicoanalyse die geen veldversleuteling onderbouwt (bijv. docs/risicoanalyse.md#R7): '; read -r FE_REASON; fi
+  [ -n "$FE_REASON" ] || { echo "missing choice field_encryption_reason (required with field_encryption=none-with-reason: a reference to the risk analysis, e.g. docs/risicoanalyse.md#R7)" >&2; exit 2; }
+  ROWS="$ROWS| Onderbouwing: geen veldversleuteling | \`$FE_REASON\` | NEN036 blijft falen tot een mens de uitzondering vastlegt in checks/exceptions.tsv | $WHO | $TODAY |
+"; ENV="${ENV}field_encryption_reason=$(printf '%s' "$FE_REASON" | tr -d '\n')
+"
+fi
+# mfa=none-with-reason needs a reference to the risk analysis; NEN038 then reports one error "mfa" that a person clears
+# with an exception (checks/exceptions.tsv), as with field_encryption. sso_by_agent=no gives NEN038 "sso" the same way.
+if [ "$(get mfa)" = none-with-reason ]; then
+  MFA_REASON="$(value_of mfa_reason)"
+  if [ -z "$MFA_REASON" ] && [ -t 0 ]; then printf '\nVerwijzing naar de risicoanalyse die inloggen zonder MFA onderbouwt (bijv. docs/risicoanalyse.md#R8): '; read -r MFA_REASON; fi
+  [ -n "$MFA_REASON" ] || { echo "missing choice mfa_reason (required with mfa=none-with-reason: a reference to the risk analysis, e.g. docs/risicoanalyse.md#R8)" >&2; exit 2; }
+  ROWS="$ROWS| Onderbouwing: geen MFA | \`$MFA_REASON\` | NEN038 blijft falen tot een mens de uitzondering vastlegt in checks/exceptions.tsv | $WHO | $TODAY |
+"; ENV="${ENV}mfa_reason=$(printf '%s' "$MFA_REASON" | tr -d '\n')
+"
+fi
 ROWS="$ROWS| Welke entiteit is de patiënt-identiteitsentiteit (alleen naam, BSN, geboortedatum)? | \`$IDENTITY\` | Mag gelezen worden onder een XPath op de behandelrelatie; dossierinhoud niet (NEN033). In checks/dossier-entities.txt | $WHO | $TODAY |
 "; ENV="${ENV}identity_entity=$IDENTITY
 "
@@ -144,6 +169,19 @@ for c in $CONTENT; do
   if grep -Eq "^$c([[:space:]]|\$)" "$DE"; then echo "  kept     checks/dossier-entities.txt ($c already listed)"
   else printf '# Content entity classified at setup on %s by %s:\n%s\n' "$TODAY" "$WHO" "$c" >> "$DE"; echo "  updated  checks/dossier-entities.txt (+ $c)"; fi
 done
+OB="$PROJECT/docs/open-besluiten.md"
+if [ "$(get field_encryption)" = none-with-reason ] && [ -f "$OB" ] && ! grep -q '^| NEN036 | field-encryption |' "$OB"; then
+  printf '| NEN036 | field-encryption | Uitzondering vastleggen in checks/exceptions.tsv (regel NEN036, doel field-encryption) | Setup: geen veldversleuteling, onderbouwing %s | setup %s (%s) | |\n' "$FE_REASON" "$TODAY" "$WHO" >> "$OB"
+  echo "  updated  docs/open-besluiten.md (+ NEN036 field-encryption)"
+fi
+if [ "$(get mfa)" = none-with-reason ] && [ -f "$OB" ] && ! grep -q '^| NEN038 | mfa |' "$OB"; then
+  printf '| NEN038 | mfa | Uitzondering vastleggen in checks/exceptions.tsv (regel NEN038, doel mfa) | Setup: geen MFA, onderbouwing %s | setup %s (%s) | |\n' "$MFA_REASON" "$TODAY" "$WHO" >> "$OB"
+  echo "  updated  docs/open-besluiten.md (+ NEN038 mfa)"
+fi
+if [ "$(get sso_by_agent)" = no ] && [ -f "$OB" ] && ! grep -q '^| NEN038 | sso |' "$OB"; then
+  printf '| NEN038 | sso | Uitzondering vastleggen in checks/exceptions.tsv (regel NEN038, doel sso) | Setup: geen SSO, lokale accounts in productie (reden in docs/decisions/) | setup %s (%s) | |\n' "$TODAY" "$WHO" >> "$OB"
+  echo "  updated  docs/open-besluiten.md (+ NEN038 sso)"
+fi
 mkdir -p "$PROJECT/vendor/modules"; copy "$HARNESS/modules/NEN7513InzageLog.mpk" "$PROJECT/vendor/modules/NEN7513InzageLog.mpk"
 CO="$PROJECT/CODEOWNERS"; [ "$(get vcs_ci)" = github ] && CO="$PROJECT/.github/CODEOWNERS"
 if [ ! -e "$CO" ] || [ $FORCE -eq 1 ]; then mkdir -p "$(dirname "$CO")"; cat > "$CO" <<EOF
@@ -192,8 +230,13 @@ $( [ "$(get vcs_ci)" = team-server ] && echo "- Geen CI: checks/check.sh draait 
 $( [ "$(get ai_tool)" != claude-code ] && { [ "$(get vcs_ci)" = team-server ] && echo "- $(get ai_tool) zonder CI: geen lokale hooks of deny-regels en geen pijplijn; alleen de pre-push hook (overslaanbaar). Overweeg CI." || echo "- $(get ai_tool): geen lokale hooks of deny-regels; de CI-pijplijn is de enige harde controle."; } )
 $( [ "$(get anonymous)" = yes ] && echo "- Anonieme toegang: leg in docs/decisions/ vast welke data anoniem bereikbaar is en waarom er geen patiëntdata bij zit." )
 $( [ "$(get qsm)" = yes ] && echo "- QSM: voeg de QSM-scan toe aan de releasestap en bewaar het rapport in de bewijsmap." )
-$( [ "$(get sso_by_agent)" = prepare ] && echo "- SSO voorbereid, niet actief: een mens rondt de koppeling met de IdP af (docs/integrations.md, sectie SSO); tot dan loggen gebruikers lokaal in." )
-$( [ "$(get sso_by_agent)" = no ] && echo "- Geen SSO: lokale accounts; leg de reden vast in docs/decisions/ (8.5) en plan de overstap." )
+$( [ "$(get sso_by_agent)" = prepare ] && echo "- SSO voorbereid, niet actief: een mens rondt de koppeling met de IdP af (docs/integrations.md, sectie SSO) vóór de eerste uitrol buiten lokaal/test; lokaal inloggen alleen waar de constante LokaalInloggenToegestaan op true staat (standaard false, NEN038)." )
+$( [ "$(get mfa)" = idp-enforced ] && echo "- MFA: afgedwongen bij de identiteitsprovider ($(get idp)) met voorwaardelijke toegang voor alle rollen van deze app; de app weigert een token zonder MFA in amr/acr waar de IdP dat meestuurt. Bewijs: export van het IdP-beleid per release (beleid/toegangsbeleid.md)." )
+$( [ "$(get mfa)" = none-with-reason ] && echo "- Geen MFA: NEN038 blokkeert tot de security officer de uitzondering goedkeurt (checks/exceptions.tsv); onderbouwing: $MFA_REASON." )
+$( [ "$(get sso_by_agent)" = no ] && echo "- Geen SSO: lokale accounts in productie, zonder MFA bij de IdP; NEN038 blokkeert tot een mens de uitzondering goedkeurt (checks/exceptions.tsv). Leg de reden vast in docs/decisions/ (8.5) en plan de overstap." )
+$( [ "$(get field_encryption)" = none-with-reason ] && echo "- Geen veldversleuteling: een databasedump of back-up toont BSN en dossierinhoud leesbaar. NEN036 blokkeert tot de security officer de uitzondering goedkeurt (checks/exceptions.tsv); onderbouwing: $FE_REASON." )
+$( [ "$(get field_encryption)" = bsn+health ] && echo "- Veldversleuteling zonder contactgegevens: geboortedatum en adres staan leesbaar in een dump; leg de afweging vast in docs/risicoanalyse.md." )
+$( [ "$(get field_encryption)" != none-with-reason ] && echo "- Veldversleuteling ($(get field_encryption), naam: $(get name_search)): de app gebruikt de Marketplace-modules Encryption en Community Commons; de sleutels (Encryption.EncryptionKey en de blinde-indexsleutel) zet elke omgeving zelf, nooit in git (beleid/cryptografiebeleid.md)." )
 $( [ "$(get rest_auth_patient_data)" = basic-over-tls-with-reason ] && echo "- Services met patiëntgegevens via HTTP Basic (zwakker dan OAuth of mTLS): reden in docs/decisions/, alleen via TLS, één patiënt per aanroep." )
 - Inzagelog: \`$(get log_store)\`. Bewaartermijn: een expliciet, juridisch getoetst besluit in beleid/logcontrole.md (geldt ook voor exports, back-ups en doorgestuurde logs); de standaard van de module is geen besluit. Wie de log controleert: ook daar.
 - Risicoanalyse van deze app: docs/risicoanalyse.md, voor de eerste release; het profiel en de release-eisen volgen daaruit.

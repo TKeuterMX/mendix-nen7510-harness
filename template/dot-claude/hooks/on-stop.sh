@@ -68,7 +68,8 @@ if [ "$(cat "$state/passed" 2>/dev/null)" != "$sig" ]; then
   echo 0 > "$state/locks"
   pending=0
   if [ $rc -eq 1 ] && [ -f docs/open-besluiten.md ]; then
-    # Only a person may decide whether an entity holds patient data (NEN013) or accept an exception (EXC001/EXC002).
+    # Only a person may decide whether an entity holds patient data (NEN013) or accept an exception (EXC001/EXC002,
+    # NEN036 field-encryption: setup chose no field encryption; NEN038 mfa/sso: setup chose no MFA or no SSO).
     # When every remaining error is one of those, each with an exact row (rule and location) in docs/open-besluiten.md,
     # and DONE.md says "wacht op besluit", the agent may stop and hand over. CI keeps blocking until a person decides.
     if popen=$(printf '%s\n' "$out" | python3 -I "$lib" pending docs/open-besluiten.md); then

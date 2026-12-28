@@ -21,6 +21,11 @@ What it does, in order:
 --const Module.Name=value (repeatable) sets a constant in the throw-away copy (and MX_Module_Name for the runtime), so a
 tester can give a test password or shorten a time limit without changing the model.
 
+--const Module.Name=@random generates a throw-away 32-character value for this run (encryption and blind-index keys).
+
+--scan-db VALUE... (after --serve) searches the run's database files (built-in HSQLDB) for plain values, such as the
+seeded BSNs: what a database dump would expose (field encryption, skill field-encryption). Values print masked.
+
 --serve (for the tester agent, skill verify): steps 1-4 only, with users.json and seed.scm from --dir (default
 tests/verify), then leaves the app running and writes .nen7510-cache/verify-run.json (url, users, a password file
 outside the repo, pid, admin port). `tools/acceptance --stop` shuts that app down again.
@@ -144,6 +149,8 @@ def parse_consts(items):
         name, sep, value = it.partition("=")
         if not sep or not re.match(r"^[A-Za-z][A-Za-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*$", name):
             raise Stop("--const %r: verwacht Module.Naam=waarde" % it)
+        if value == "@random":  # a throw-away 32-character key (Encryption.EncryptionKey, blind-index key) for this run
+            value = "".join(secrets.choice("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") for _ in range(32))
         out.append((name, value))
     return out
 
@@ -152,7 +159,9 @@ def overlay_script(data, users, seed, consts=()):
     entity = data.get("entity", "Administration.Account")
     L = [PREAMBLE, "(set-demo-users! #t)"]
     for name, value in consts:   # only in the throw-away copy; also passed to the runtime as MX_<Module>_<Name>
-        L.append("(transform! '%s (lambda (r) (with r 'defaultValue %s)))" % (name, scheme_str(value)))
+        # allow-marketplace-writes: a key constant can sit in an imported module (Encryption.EncryptionKey), which the
+        # CLI otherwise refuses to change; this copy is thrown away.
+        L.append("(allow-marketplace-writes (transform! '%s (lambda (r) (with r 'defaultValue %s))))" % (name, scheme_str(value)))
     for u in users:
         roles = " ".join(u["roles"])
         L.append("(add-demo-user! %s 'generate '%s '(%s))" % (scheme_str(u["name"]), entity, roles))
@@ -333,7 +342,8 @@ def serve(a, root, state):
     os.makedirs(os.path.dirname(state), exist_ok=True)
     info = {"url": rt.url, "pid": rt.proc.pid, "admin_port": rt.admin_port, "admin_pass": rt.admin_pass,
             "users": [{"name": u["name"], "roles": u["roles"], "note": u.get("note", "")} for u in users],
-            "passwords_file": pwfile, "work": work, "started": nl.now_iso()}
+            "passwords_file": pwfile, "work": work, "database_dir": os.path.join(work, "run", "app", "data", "database"),
+            "started": nl.now_iso()}
     fd = os.open(state, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         json.dump(info, f, indent=1)
@@ -374,6 +384,42 @@ def stop_served(state):
     shutil.rmtree(info.get("work", ""), ignore_errors=True)
     print("app gestopt (pid %d)" % info["pid"])
     return 0
+
+
+def scan_db(state, values):
+    """--scan-db VALUE...: is any of these plain values (seeded BSNs) in the database files of the app that --serve
+    started? The throw-away run uses the runtime's built-in file database (HSQLDB under run/app/data/database), so a
+    byte search over those files is what a database dump or backup would show. Values are printed masked. Exit 0 none
+    found, 1 found (a plain value at rest: NEN036 / skill field-encryption), 2 cannot scan."""
+    if not os.path.isfile(state):
+        print("acceptance --scan-db: geen app van --serve gevonden (start eerst tools/acceptance --serve)", file=sys.stderr)
+        return 2
+    info = json.load(open(state))
+    ddir = info.get("database_dir") or os.path.join(info.get("work", ""), "run", "app", "data", "database")
+    files = [os.path.join(d, f) for d, _, fs in os.walk(ddir) for f in fs]
+    if not files or not any(os.path.getsize(f) for f in files):
+        print("acceptance --scan-db: geen databasebestanden in %s (andere database ingesteld, of nog niets "
+              "weggeschreven: wacht na het seeden een paar seconden)" % ddir, file=sys.stderr)
+        return 2
+    # HSQLDB writes committed rows to its .log within a second (write delay); give a just-seeded run that time.
+    time.sleep(2)
+    found = 0
+    for v in values:
+        b = v.encode("utf-8")
+        u16 = v.encode("utf-16-be")
+        hits = []
+        for f in files:
+            try:
+                data = open(f, "rb").read()
+            except OSError:
+                continue
+            if b in data or u16 in data:
+                hits.append(os.path.basename(f))
+        masked = (v[:3] + "*" * max(len(v) - 5, 0) + v[-2:]) if len(v) > 5 else "*" * len(v)
+        print("%s %s%s" % ("FOUND" if hits else "absent", masked, (" in " + ", ".join(sorted(set(hits)))) if hits else ""))
+        found += bool(hits)
+    print("scan-db: %d of %d value(s) in plain text in %d database file(s) (%s)" % (found, len(values), len(files), ddir))
+    return 1 if found else 0
 
 
 def tested_version(root):
@@ -539,6 +585,8 @@ def main(argv=None):
                     "specs, leave it running; details in .nen7510-cache/verify-run.json")
     ap.add_argument("--dir", help="folder with users.json and seed.scm for --serve (default tests/verify)")
     ap.add_argument("--stop", action="store_true", help="stop the app that --serve started")
+    ap.add_argument("--scan-db", nargs="+", metavar="VALUE", help="search the database files of the app that --serve "
+                    "started for these plain values (seeded BSNs); exit 1 when one is found (field encryption, NEN036)")
     ap.add_argument("--const", action="append", default=[], metavar="Module.Name=value",
                     help="set a constant in the throw-away copy (repeatable), e.g. --const TestData.TestWachtwoord=x; "
                          "also passed to the runtime as MX_Module_Name. Test values only, never a real secret")
@@ -560,6 +608,8 @@ def main(argv=None):
     os.environ.setdefault("DENO_NO_UPDATE_CHECK", "1")
     if a.stop:
         return stop_served(state)
+    if a.scan_db:
+        return scan_db(state, a.scan_db)
     if a.serve:
         return serve(a, root, state)
     tdir = os.path.join(root, "tests", "acceptance")

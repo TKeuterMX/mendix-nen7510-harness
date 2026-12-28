@@ -10,7 +10,7 @@ A care professional sees a patient's data only while they have an active treatme
 Who has a right to which data in care practice is a decision of the care organisation, not of the developer. It lives in `docs/autorisatiemodel.md` (multidisciplinary teams, replacement, on-call, referrals, representatives, minors, admin staff, shared treatment, emergency access, other organisations). Read it before you design roles. When a situation the spec needs is empty there, do not invent the rule: write it as an open question for the product owner. The technical role matrix (spec section 3) follows that model; a technically consistent model can still grant the wrong people access.
 
 ## Domain model (adapt names, keep the shape)
-- `Patient`: the **identity entity**, only name, BSN, date of birth and the relations. Documentation `[NEN7513] [PATIENT-IDENTITY]`.
+- `Patient`: the **identity entity**, only name, BSN, date of birth and the relations. Documentation `[NEN7513] [PATIENT-IDENTITY]`. BSN and date of birth are encrypted Strings (`[ENCRYPTED]`), the BSN with a blind index `BSNHash` (skill `field-encryption`, NEN036): read access decides who may see them, encryption protects them in a database backup.
 - Every entity with dossier **content** (`Notitie`, `Meting`, `Uitslag`, `Verwijzing` ...) linked to `Patient`, marked `[NEN7513]` only. Put no content attribute on the identity entity (NEN033 checks the names).
 - One non-persistent view entity per content entity a page shows (`NotitieWeergave`), marked `[NEN7513]` (skill `inzage-logging`).
 - `Zorgverlener` linked 1-1 to `Administration.Account` (or your IdP user entity).
@@ -40,14 +40,16 @@ or
 - The data-source microflow re-reads the patient with entity access, so this same XPath decides access to the content too (skill `inzage-logging`). An XPath read rule on a content entity is not enough: it limits which rows, not whether the read is logged.
 - Content is written through a callable save microflow (entity access on, re-reads the patient) that calls a non-callable sub-microflow; no user role gets write or create on a content entity. On the identity entity, grant write only on the members a role edits; create and delete only to roles that need them.
 - No role reads `Behandelrelatie` or `Noodtoegang` of others, except a privacy-officer role for review.
+- Never put an `[ENCRYPTED]` attribute in an access-rule XPath (it never matches); use `BSNHash` or an association.
 - Index every attribute and association used in these XPaths (single-attribute index per attribute: `Start`, `Einde`, `VerlooptOp`).
 - Write the grants with the official CLI's security skill: `mendix skills show mendix-security` (`grant!`, `set-entity-access!`, `entity-access-view`). Read `entity-access-view` back after each change.
 
 ## App security
 - Security level Production, strict mode on, demo users off, anonymous access off (unless `keuzes.md` says yes, and then the anonymous role reads no `[NEN7513]` entity).
+- Account management is its own role with its own module role, never `Administration.Administrator` and never clinical itself; a clinical role is granted only through an audited `[ROLE-GRANT]` flow that writes an append-only `[ROLE-AUDIT]` record (skill `user-lifecycle`, NEN037).
 - Every microflow that a user role may run keeps `applyEntityAccess` on. A microflow without it runs as system and reads past the rules; if one is truly needed (a nightly job, the copy step of a `[DOSSIER-VIEW]` flow), give it no user role.
 
 ## Done when
-- `checks/check.sh` passes (NEN001–NEN004, NEN012, NEN015 and NEN033 cover this skill).
+- `checks/check.sh` passes (NEN001–NEN004, NEN012, NEN015, NEN033 and NEN037 cover this skill).
 - The acceptance tests prove a professional without a relationship sees nothing, and one with an ended relationship sees nothing after the end date; reading an own patient's content by guid from the console is refused.
 - Every situation in `docs/autorisatiemodel.md` that applies to this app maps to a role or rule, and has a test.

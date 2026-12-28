@@ -18,6 +18,7 @@ The bsn-guard hook and `checks/bsn-scan.py` catch real-looking BSNs only. Patien
 
 ## Check it
 After seeding, retrieve a few patients and check the BSN length (9) and the elfproef in the verify walk; a wrong test BSN hides bugs in validation and search.
+With field encryption (skill `field-encryption`) the seed sets the plain test BSN and commits with events, so the app's before-commit encrypts it and fills `BSNHash`; never write ciphertext or a hash into a seed. The tester then checks with `tools/acceptance --scan-db` that no seeded BSN is readable in the database.
 
 ## Never
 - Import a production export, even "anonymised", without written approval of the privacy officer recorded in `docs/decisions/`.
