@@ -19,6 +19,7 @@ A professional may need a patient's data without a treatment relationship, in an
 3. A microflow creates `Noodtoegang` (`Patient`, `Account`, `Reden`, `Toelichting`, `GestartOp`, `VerlooptOp` = now + the period in a constant, for example 12 hours).
 4. It calls `NEN7513InzageLog.Log_Inzage` with authorisation protocol "noodtoegang" and the reason.
 5. The read rule on the identity entity (skill `access-model-zorg`) admits the professional while `VerlooptOp` lies ahead; the `[DOSSIER-VIEW]` data-source microflows re-read the patient with entity access, so they show the content (as copies, logged) for that period too. Never add a read rule on a content entity for emergency access.
+   Those `[DOSSIER-VIEW]` flows choose the protocol per view (proof pilot 10: one app logged every emergency view as `Behandelrelatie`, which kept it out of the privacy officer's emergency review): retrieve the active treatment relation first; with one, log `NEN7513InzageLog.ENUM_Autorisatieprotocol.Behandelrelatie`; without one (the patient is visible only through an unexpired `Noodtoegang`), log `ENUM_Autorisatieprotocol.Noodtoegang` with the `Noodtoegang` reason in `Toelichting`. The tester opens a patient through emergency access and checks the logged protocol.
 6. A scheduled event lists the day's emergency accesses for the privacy officer, who records the review outcome on each `Noodtoegang` (`Beoordeling`, `BeoordeeldDoor`, `BeoordeeldOp`).
 
 ## Marking the flow

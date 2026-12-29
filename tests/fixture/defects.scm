@@ -189,6 +189,23 @@
        (list-view eventList (database-source NEN7513InzageLog.InzageEvent)
          (dynamic-text eventBsn "{1}" NEN7513InzageLog.InzageEvent.Identificator)))))
 (allow! 'Zorg.Inzage_Overzicht 'Zorg.Beheerder)
+;; NEN034 (b) (v0.3.6): an own review overview that decrypts each viewed patient into a row and shows the full BSN
+;; next to the user who viewed it (proof pilot 10).
+(add-domain! '(domain Zorg (entities (InzageRegel (attributes (Gebruiker String 200) (PatientBSN String 20))))))
+(create-page! 'Zorg
+  '(page Inzage_Review (layout Atlas_Core.Atlas_Default) (title "Inzage per patient")
+     (placeholder Main
+       (list-view regelList (database-source Zorg.InzageRegel)
+         (dynamic-text regelTekst "{1} zag BSN {2}" Zorg.InzageRegel.Gebruiker Zorg.InzageRegel.PatientBSN)))))
+(allow! 'Zorg.Inzage_Review 'Zorg.Beheerder)
+;; NEN035 (d) (v0.3.6): an export file entity every Beheerder can read, contents included, without an owner XPath.
+(add-domain! '(domain Zorg (entities (ExportBestand (attributes) (generalization System.FileDocument)))))
+(grant! 'Zorg.ExportBestand 'Zorg.Beheerder 'read-only)
+(create-microflow! 'Zorg
+  '(microflow ACT_Export_Download
+     (1 create E Zorg.ExportBestand (commit))
+     (2 action (DownloadFileAction (fileDocumentVariableName "E")))
+     (3 end)))
 ;; NEN021: a TestData module whose module role a user role holds.
 (create-module! 'TestData)
 (add-module-role! 'TestData.Seeder "Maakt testpatienten.")

@@ -106,7 +106,7 @@ t1=$(date +%s)
 rules_dir="$here/nen-rules"
 # Setup choices the rules need (.nen7510-choices; docs/CONTRACTS.md). No file or an unknown value: the strictest
 # (field_encryption=bsn+health+contact, name_search=plain, sso_by_agent=yes, mfa=idp-enforced, log_store=app-entity).
-# NEN036 reads the first two, NEN038 sso_by_agent and mfa, NEN039 log_store.
+# NEN036 reads the first two, NEN038 sso_by_agent and mfa, NEN039 log_store, NEN040 app_language (default nl_NL).
 choice() { sed -n "s/^$1=//p" "$root/.nen7510-choices" 2>/dev/null | head -1; }
 field_encryption=$(choice field_encryption)
 case "$field_encryption" in bsn+health+contact|bsn+health|none-with-reason) ;; *) field_encryption="bsn+health+contact" ;; esac
@@ -118,6 +118,8 @@ mfa=$(choice mfa)
 case "$mfa" in idp-enforced|none-with-reason) ;; *) mfa="idp-enforced" ;; esac
 log_store=$(choice log_store)
 case "$log_store" in app-entity|advanced-audit-trail|siem) ;; *) log_store="app-entity" ;; esac
+app_language=$(choice app_language)
+case "$app_language" in [a-z][a-z]_[A-Z][A-Z]) ;; *) app_language="nl_NL" ;; esac
 run_rules() { # $1 = output file, rest = rule files
   local out="$1"; shift
   local script="$work/rules.scm" f calls=""
@@ -128,6 +130,7 @@ run_rules() { # $1 = output file, rest = rule files
     echo "(define nen-sso-by-agent \"$sso_by_agent\")"
     echo "(define nen-mfa \"$mfa\")"
     echo "(define nen-log-store \"$log_store\")"
+    echo "(define nen-app-language \"$app_language\")"
     cat "$rules_dir/_lib.scm" "$@"
     echo '(show (string-append "#modules|" (string-join (map nen-str (nen-module-names)) " ")))'
     echo '(show (string-append "#dossier|" (string-join (map nen-str (nen-dossier-persistent-names)) " ")))'
@@ -157,6 +160,12 @@ else
     if [ "$n_failed" = "$n_all" ]; then incomplete "NEN rules" "all $n_all rules failed: $first_err"
     else incomplete "NEN rules" "$n_failed of $n_all rules failed:$failed_rules: $first_err"; fi
   fi
+fi
+# NEN040 on the static login page (theme HTML is outside the model; proof pilot 10): with a Dutch app_language the
+# visible texts of theme/web/login.html must not be the blank app's English ones.
+login="$root/theme/web/login.html"
+if [ "${app_language%%_*}" = nl ] && [ -f "$login" ] && grep -Eq '>[[:space:]]*(Sign in|User name|Password)[[:space:]]*<|placeholder="(User name|Password)"' "$login"; then
+  echo '"NEN040|error|theme/web/login.html|login page texts are English (Sign in, User name, Password): translate loginHeader, usernameLabel, passwordLabel, the placeholders and loginButton (Inloggen, Gebruikersnaam, Wachtwoord), set <html lang=\"nl\">, keep every id and script tag (skill intent-spec, step 7)|5.10"' >>"$work/nen.txt"
 fi
 t2=$(date +%s)
 

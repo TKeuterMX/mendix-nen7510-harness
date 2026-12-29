@@ -113,6 +113,18 @@ Sources: the proof pilots and the external review of December 2026. Order follow
 - **Package provenance (M05):** package manifest with digests and supplier confirmation for Marketplace modules; group third-party Java/JS actions by verified provenance.
 - **Administrative audit pattern (M08):** a separate administrative projection and audit event type for staff oversight (teams, roles), apart from patient searches in the NEN 7513 log.
 
+## Done in v0.3.6 (proof pilot 10: Opus and Sonnet built the zorg-dossier app with v0.3.5)
+- **Stop gate, build work:** check errors that are build work now get 8 tries (was 3) before "not verified" ends the gate. Sonnet stopped at 42 of 90 minutes after three unchanged tries and left NEN039 (hash chain) unbuilt "for time budget". The gate message names unbuilt controls as build work with a recipe.
+- **NEN040 app language (new rule):** setup choice `app_language` (`nl_NL` default, `en_GB`, `en_US`). Error when the default language differs, or with a Dutch choice when `theme/web/login.html` keeps the English texts. Both pilot 10 apps stayed `en_US` (English platform texts and wrong-password message, `MM/dd/yyyy` on the module's Logcontrole), although skill intent-spec gave the recipe. `(set-default-language! "nl_NL")` also fills Mendix's built-in Dutch system texts (checked: `mendix.signin.username` = "Gebruikersnaam").
+- **NEN037 (g) self-grant guard:** a `[ROLE-GRANT]` flow needs a decision on `$currentUser` (Opus: the Beheerder could make its own account Zorgverlener and then use break-the-glass on any BSN; J2 high).
+- **NEN034 (b):** an own log or review overview that shows a BSN-named attribute next to a user attribute (Sonnet: the privacy officer's `/p/inzage` showed the decrypted full BSN per viewed patient). Search boxes (input) do not count.
+- **NEN035 (d):** an export file entity readable without an owner XPath (Sonnet: every Zorgverlener could read every export, contents included).
+- **NEN039 (i):** warning for a chain without any retention (Opus: module clean-up off, no `[LOG-RETENTION]` flow, so the log never shrinks). The J2 point "retention breaks the chain" in that run was a misreading: the reviewer took the decision branch `(true 5)` for the constant's value.
+- **Emergency-access protocol:** the `[DOSSIER-VIEW]` flows log `Noodtoegang` when the patient is visible only through an unexpired emergency access (Opus logged `Behandelrelatie`, so the views were missing from the emergency review). Skills break-the-glass, inzage-logging and verify.
+- **Retest loop:** update `DONE.md` before every tester re-run, retest only the fixed FAILs and the flows the fix touched, and hand over after three rounds with the same FAIL (Opus spent its last 25 minutes in full re-walks and hit the time limit).
+- Rules checked against the two pilot 10 apps before release: Opus now gets NEN037 (g) plus the NEN039 (i) warning; Sonnet gets NEN034 (b), NEN035 (d), NEN037 (g), NEN039 and NEN040.
+- CLI note: `(action DownloadFileAction (fileDocumentVariableName "E"))` without the inner parentheses ends in internal error MML2900; `(action (DownloadFileAction ...))` works.
+
 ## Open after v0.3.4
 - **NEN7513InzageLog 1.1 (published API change):** hash the identifier inside the module (own key constant, same normalisation) so `Dossier_Overview` accepts a BSN and `IdentificatorWeergave` masks the real BSN instead of the hash; until then the privacy officer needs an app-side lookup (skill `inzage-logging`).
 - **NEN036 runtime gap:** the rule sees markers, not that the before-commit encrypts; detect a before-commit event on entities with `[ENCRYPTED]` attributes that calls `Encryption.Encrypt`.

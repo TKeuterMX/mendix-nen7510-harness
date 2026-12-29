@@ -227,10 +227,12 @@
 (create-microflow! 'Zorg
   '(microflow ACT_Account_RolWijzigen
      (parameter Account String) (parameter NieuweRollen String) (parameter Reden String)
-     (1 create W Zorg.RolWijziging (set Zorg.RolWijziging.Wanneer "[%CurrentDateTime%]")
+     (1 decision "$Account != $currentUser/Name" (true 2) (false 4) (caption "Not the own account? (NEN037 g)"))
+     (2 create W Zorg.RolWijziging (set Zorg.RolWijziging.Wanneer "[%CurrentDateTime%]")
         (set Zorg.RolWijziging.DoorGebruiker "$currentUser/Name") (set Zorg.RolWijziging.Account "$Account")
         (set Zorg.RolWijziging.NieuweRollen "$NieuweRollen") (set Zorg.RolWijziging.Reden "$Reden") (commit))
-     (2 end)))
+     (3 end)
+     (4 end)))
 (set-documentation! 'Zorg.ACT_Account_RolWijzigen "Kent een rol toe en legt wie, wanneer, welk account, oude en nieuwe rollen en reden vast. [ROLE-GRANT]")
 (allow! 'Zorg.ACT_Account_RolWijzigen 'Zorg.Accountbeheerder)
 (transform! (car (documents 'ProjectSecurity))
@@ -323,9 +325,11 @@
 (create-microflow! 'Zorg
   '(microflow ACT_Medewerker_Koppelen
      (parameter Medewerker Zorg.Medewerker) (parameter Account System.User) (parameter Reden String)
-     (1 change Medewerker (set Zorg.Medewerker_Account "$Account") (commit))
-     (2 create W Zorg.RolWijziging (set Zorg.RolWijziging.Wanneer "[%CurrentDateTime%]") (set Zorg.RolWijziging.Reden "$Reden") (commit))
-     (3 end)))
+     (1 decision "$Account != $currentUser" (true 2) (false 5) (caption "Not the own account? (NEN037 g)"))
+     (2 change Medewerker (set Zorg.Medewerker_Account "$Account") (commit))
+     (3 create W Zorg.RolWijziging (set Zorg.RolWijziging.Wanneer "[%CurrentDateTime%]") (set Zorg.RolWijziging.Reden "$Reden") (commit))
+     (4 end)
+     (5 end)))
 (set-documentation! 'Zorg.ACT_Medewerker_Koppelen "Koppelt een medewerker aan een account en legt de wijziging vast. [ROLE-GRANT]")
 (transform! 'Zorg.ACT_Medewerker_Koppelen (lambda (root) (with root 'applyEntityAccess #t)))
 (allow! 'Zorg.ACT_Medewerker_Koppelen 'Zorg.Accountbeheerder)
@@ -347,4 +351,6 @@
 (set-demo-users! #f)
 (set-security-level! 'production)
 (transform! (car (documents 'ProjectSecurity)) (lambda (root) (with root 'strictMode #t)))
+;; NEN040 (v0.3.6): Dutch default language (app_language defaults to nl_NL).
+(allow-marketplace-writes (set-default-language! "nl_NL"))
 (save!)

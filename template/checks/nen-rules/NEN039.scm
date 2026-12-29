@@ -21,6 +21,8 @@
 ;;     may create, change or delete checkpoints; no [LOG-CHAIN-VERIFY] flow (or callee, 2 levels) reads the checkpoint;
 ;; (h) the module's own clean-up switched on in the model (constant NEN7513InzageLog.OpschonenAan defaults to true): it
 ;;     deletes events without their seals. Keep it false in every environment; retain through the [LOG-RETENTION] flow.
+;; (i) warning (v0.3.6, pilot 10): a chain but no retention at all (module clean-up off, no [LOG-RETENTION] flow), so
+;;     the log outlives the retention period.
 ;; Design choice: seals in a separate app entity, sealed by a single-threaded scheduled microflow, not new attributes on
 ;; InzageEvent written inside Log_Inzage. The module is a published package (its own scenario tests); concurrent log
 ;; calls would race for the previous hash and the next number; and the seal works with the current module version.
@@ -49,7 +51,7 @@
 (define (nen039-in-log-module? f)
   (let ((s (nen-str (qualified-name f))) (m (string-append nen-log-module ".")))
     (and (>= (string-length s) (string-length m)) (string=? (substring s 0 (string-length m)) m))))
-;; (f), (g), (h): retention keeps the chain verifiable.
+;; (f), (g), (h), (i): retention keeps the chain verifiable and happens.
 (define (nen039-retention-findings chains held table flows verifiers)
   (let* ((chain-names (map qualified-name chains))
          (checkpoints (nen-filter (lambda (e) (and (nen-has? (property e 'documentation "") nen039-checkpoint-marker) (nen-persistent? e)))
@@ -68,6 +70,11 @@
      (if (pair? module-cleanup)
          (list (nen-finding "NEN039" 'error "NEN7513InzageLog.OpschonenAan"
                             "the module's own log clean-up is switched on: it deletes InzageEvents but not their seals, so the chain check reports tampering afterwards; keep it false in every environment and retain through a [LOG-RETENTION] flow (skill inzage-logging)"
+                            "8.15/NEN 7513"))
+         '())
+     (if (and (pair? chains) (null? retention) (null? module-cleanup))
+         (list (nen-finding "NEN039" 'warning (nen-str nen039-event)
+                            "no [LOG-RETENTION] flow: the access log is never cleaned up, so it outlives the retention period in beleid/logcontrole.md (AVG storage limitation); build the chain-aware retention flow with a [LOG-CHAIN-CHECKPOINT] (skill inzage-logging, Retention)"
                             "8.15/NEN 7513"))
          '())
      (nen-append-map

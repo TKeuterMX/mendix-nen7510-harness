@@ -28,6 +28,10 @@ rm -f "$tmp.log"
 mkdir -p "$tmp/checks"
 if [ "$variant" = clean ]; then
   printf '# Dossier entities ([NEN7513]); change only by PR\nZorg.Patient identity\nZorg.Afspraak\nZorg.Notitie\n' >"$tmp/checks/dossier-entities.txt"
+  # NEN040: the clean fixture's static login page is Dutch (the defects fixture keeps the blank app's English page).
+  sed -i.bak -e 's/>Sign in</>Inloggen</g' -e 's/>User name</>Gebruikersnaam</g' -e 's/>Password</>Wachtwoord</g' \
+    -e 's/placeholder="User name"/placeholder="Gebruikersnaam"/' -e 's/placeholder="Password"/placeholder="Wachtwoord"/' \
+    -e 's/<html>/<html lang="nl">/' -e 's/<html lang="[^"]*"/<html lang="nl"/' "$tmp/theme/web/login.html" && rm -f "$tmp/theme/web/login.html.bak"
 else
   printf 'Zorg.Patient\nZorg.Notitie\n' >"$tmp/checks/dossier-entities.txt"
 fi

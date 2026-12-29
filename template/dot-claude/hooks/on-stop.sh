@@ -7,8 +7,8 @@
 #     partial/blocked, written up in DONE.md as "not verified"), and is byte for byte the report the tester returned in
 #     this session (sha256 in the tester's tool result, hand-back or task notification).
 # Give-up rules (docs/CONTRACTS.md), so the hook never loops:
-#  - checks, and a real tester report that is failed or lacks the DONE.md note: 3 tries, then the agent may stop only
-#    with "not verified" (or "niet geverifieerd") in DONE.md; without it one more try, then the hook stops anyway.
+#  - checks with errors that are build work: 8 tries (CHECK_MAX); a real tester report that is failed or lacks the
+#    DONE.md note: 3 tries. Then the agent may stop only with "not verified" (or "niet geverifieerd") in DONE.md; without it one more try, then the hook stops anyway.
 #  - no valid tester report at all: "not verified" is no way out. A tester started in the background that is still
 #    running (started after the latest model change) lets the turn end without counting a try, so Claude Code can
 #    deliver its hand-back and the hook runs again (at most 3 times per tester call). Otherwise the hook sends the agent
@@ -18,22 +18,23 @@ input=$(cat 2>/dev/null || true)
 cd "${CLAUDE_PROJECT_DIR:-.}" || exit 0
 state=.claude/.stop-state; mkdir -p "$state"
 lib="$(dirname "$0")/stop-lib.py"
+CHECK_MAX=8       # tries with check errors that are build work (pilot 10: 3 tries let an agent skip NEN039 at 42 of 90 min)
 NOTEST_MAX=6      # tries without any valid tester report before the hook stops with a loud DONE.md line
 RUNNING_MAX=3     # turn ends allowed per running background tester call
 MARK="(stop-hook)"  # lines the hook itself writes into DONE.md carry this, so it can take them out again
 
-giveup() { # $1 counter name, $2 message, $3 details
-  local t; t=$(cat "$state/$1" 2>/dev/null || echo 0); t=$((t + 1)); echo "$t" > "$state/$1"
-  if [ "$t" -lt 3 ]; then echo "$2 (try $t of 3):" >&2; echo "$3" | head -40 >&2; exit 2; fi
+giveup() { # $1 counter name, $2 message, $3 details, $4 max tries (default 3)
+  local t m="${4:-3}"; t=$(cat "$state/$1" 2>/dev/null || echo 0); t=$((t + 1)); echo "$t" > "$state/$1"
+  if [ "$t" -lt "$m" ]; then echo "$2 (try $t of $m):" >&2; echo "$3" | head -40 >&2; exit 2; fi
   # Giving up means the work is not verified: DONE.md must say so before the agent may stop. One extra chance (a
   # separate counter), then the hook stops anyway, so it never loops.
   if ! grep -Eqi "not verified|niet geverifieerd" DONE.md 2>/dev/null && [ "$(cat "$state/$1-final" 2>/dev/null || echo 0)" = 0 ]; then
-    echo 1 > "$state/$1-final"; echo 2 > "$state/$1"
-    echo "Gate not passed after 3 tries: $2. You may stop only after you write in DONE.md that the work is \"not verified\" (niet geverifieerd), with this reason. Do that now; change nothing else (last try)." >&2
+    echo 1 > "$state/$1-final"; echo $((m - 1)) > "$state/$1"
+    echo "Gate not passed after $m tries: $2. You may stop only after you write in DONE.md that the work is \"not verified\" (niet geverifieerd), with this reason. Do that now; change nothing else (last try)." >&2
     echo "$3" | head -20 >&2; exit 2
   fi
   echo 0 > "$state/$1"; echo 0 > "$state/$1-final"
-  echo "$2 (3 tries); stopping so a person can look."; echo "$3" | head -20; exit 0
+  echo "$2 ($m tries); stopping so a person can look."; echo "$3" | head -20; exit 0
 }
 
 unmark() { [ -f DONE.md ] && grep -qF "$MARK" DONE.md && { grep -vF "$MARK" DONE.md > "$state/done.tmp"; cat "$state/done.tmp" > DONE.md; rm -f "$state/done.tmp"; }; return 0; }
@@ -79,7 +80,7 @@ if [ "$(cat "$state/passed" 2>/dev/null)" != "$sig" ]; then
       pending=1
     fi
   fi
-  [ $rc -eq 0 ] || [ $pending -eq 1 ] || giveup tries "checks/check.sh failed. Fix these errors before you stop (only NEN013 classification and exceptions may go to a person via docs/open-besluiten.md); errors first, warnings after them" "$(printf '%s\n' "$out" | python3 -I "$lib" digest)"
+  [ $rc -eq 0 ] || [ $pending -eq 1 ] || giveup tries "checks/check.sh failed. Fix these errors before you stop (only NEN013 classification and exceptions may go to a person via docs/open-besluiten.md); errors first, warnings after them. A control that is not built yet (NEN039 log chain, NEN036 encryption, NEN037 grant audit) is build work with a recipe in its skill, never a reason to stop: build it while there is time" "$(printf '%s\n' "$out" | python3 -I "$lib" digest)" "$CHECK_MAX"
   [ $pending -eq 1 ] || echo "$sig" > "$state/passed"; echo 0 > "$state/tries"; echo 0 > "$state/tries-final"
 fi
 

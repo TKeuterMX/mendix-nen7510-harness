@@ -27,7 +27,7 @@ This app processes health data and falls under NEN 7510. The team's choices (AI 
 - One intent per branch, small commits, and the trailer `Assisted-by: <tool> <model>` on commits you wrote. Reviewers need small, traceable changes (8.32).
 - Changes to security, access rules, logging or integrations are tier *critical* in `REVIEW.md`: propose a plan and wait for approval before you change the model.
 - Never drop or weaken a feature the spec asks for to make a check pass. Build the compliant variant (the skills show how); if you cannot, keep the feature, record the open finding in `DONE.md` and ask a person for an exception. A check that passes because the feature is gone is a failure.
-- If the tester ran but could not run some checks (`partial`) or the app (`blocked`), or the Stop hook gave up on the checks after three tries, write that in `DONE.md` as "not verified" with the reason; never report a flow as working that you did not see work. "Not verified" never replaces a tester run: without any tester report for the current model the Stop hook keeps sending you back.
+- If the tester ran but could not run some checks (`partial`) or the app (`blocked`), or the Stop hook gave up on the checks (after eight tries for build work), write that in `DONE.md` as "not verified" with the reason; never report a flow as working that you did not see work. "Not verified" never replaces a tester run: without any tester report for the current model the Stop hook keeps sending you back.
 - People merge to main and deploy. You prepare the pull request.
 
 ## Mendix CLI forms that cost earlier runs several tries (CLI 0.9.0-beta)

@@ -12,6 +12,7 @@
 ;;     agreement and a person's decision (checks/exceptions.tsv).
 ;; (c) warning: a microflow with a Download file action that never sets System.FileDocument.DeleteAfterDownload (itself
 ;;     or 3 levels down): the export file stays in the database as an unlogged copy of patient data.
+;; (d) error: an export file entity (FileDocument created in a download flow) readable without an owner XPath (v0.3.6).
 ;; Design choice: one rule over the flows that hand patient data out of the app, not three. Alternative weighed: fold
 ;; (a) into NEN012. Rejected: NEN012 is about entity access being off; here entity access may be on and the finding is
 ;; that the scoping is not explicit where data leaves the app.
@@ -39,10 +40,32 @@
                                           " the XPath explicitly")
                            "8.3/NEN 7513"))
         '())))
+;; (d) (v0.3.6, proof pilot 10: the export file entity let every Zorgverlener read every export, contents included):
+;; an entity that specializes System.FileDocument and is created by a microflow with a Download file action (an export
+;; file) has an access rule that reads it without an owner XPath ([%CurrentUser%] or System.owner): a user can open
+;; another user's export of patient data through the client API.
+(define (nen035-export-findings)
+  (let* ((dl-flows (nen-filter (lambda (f) (pair? (descendants f 'Microflows$DownloadFileAction))) (nen-docs 'Microflow)))
+         (created (nen-append-map (lambda (f) (map (lambda (a) (property a 'entity #f)) (descendants f 'Microflows$CreateObjectAction))) dl-flows)))
+    (nen-append-map
+     (lambda (e)
+       (let ((g (property e 'generalization #f)))
+         (if (and g (eq? (property g 'generalization #f) 'System.FileDocument) (memq (qualified-name e) created))
+             (let ((open (nen-filter (lambda (r) (and (nen-rule-reads? r)
+                                                      (not (nen-any-word? (property r 'xPathConstraint "") '("currentuser" "system.owner")))))
+                                     (part e 'accessRules '()))))
+               (if (null? open) '()
+                   (list (nen-finding "NEN035" 'error (qualified-name e)
+                                      (string-append "export file readable by " (nen-roles-str (nen-append-map (lambda (r) (property r 'moduleRoles '())) open))
+                                                     " without an owner XPath: add [System.owner = '[%CurrentUser%]'] so a user opens only their own export (and keep DeleteAfterDownload)")
+                                      "8.3/8.12"))))
+             '())))
+     (nen-app-entities))))
 (define (nen035)
   (let ((dossier (nen-dossier-names)) (table (nen-flow-table)))
     (if (null? dossier) '()
         (append
+         (nen035-export-findings)
          (nen-append-map
           (lambda (svc)
             (nen-append-map

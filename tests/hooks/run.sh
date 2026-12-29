@@ -141,8 +141,9 @@ printf '#!/bin/sh\necho "summary: 1 error"\nexit 1\n' > checks/check.sh; echo x 
 t "exit 1 without parsable error lines blocks" 2 "$(run)"; reset
 printf '#!/bin/sh\necho "NEN013 error Zorg.Aanvraag: tagged entity not listed (control 8.15)"\nexit 1\n' > checks/check.sh
 t "failing checks block" 2 "$(run)"; reset
-rm -f DONE.md; run >/dev/null; run >/dev/null
-t "gate 1: 3rd try without 'not verified': one more try" 2 "$(run)"
+rm -f DONE.md; for i in 1 2 3 4 5 6; do run >/dev/null; done
+t "gate 1: build-work errors still block on the 7th try" 2 "$(run)"
+t "gate 1: 8th try without 'not verified': one more try" 2 "$(run)"
 t "gate 1: then stops anyway" 0 "$(run)"; reset; rm -f .claude/.stop-state/tries-final
 printf '| Regel | Locatie | Voorstel | Reden | Aangevraagd | Besluit |\n|---|---|---|---|---|---|\n| NEN01 | Zorg.Aanvraag | x | y | z | |\n| NEN013 | Zorg.Aanvraag2 | x | y | z | |\n' > docs/open-besluiten.md
 echo "wacht op besluit: NEN013" > DONE.md

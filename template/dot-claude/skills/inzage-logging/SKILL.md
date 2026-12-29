@@ -51,6 +51,7 @@ Build it with the official Mendix CLI in one `apply` (names are examples):
 (transform! 'Zorg.DS_Notitie_Patient (lambda (root) (with root 'applyEntityAccess #t)))
 (allow! 'Zorg.DS_Notitie_Patient 'Zorg.Zorgverlener)
 ```
+The protocol is the ground for this view, not a constant: with an emergency access and no treatment relation it is `Noodtoegang` (skill `break-the-glass`, step 5).
 Then point the page's list at it: `(microflow-source 'Zorg.DS_Notitie_Patient '(Patient (page-parameter Patient)))`. Read back `entity-access-view` for the content entity (no rule for user roles) and `microflow-view` for both flows.
 
 Install the module first if the app does not have it: the harness put the package in `vendor/modules/NEN7513InzageLog.mpk`; import it with the official CLI (`mendix skills show mendix-modules`, `import-module!`), then give the privacy-officer user role the module roles `Reviewer` and `Auditor`. Its README lists the microflow parameters.

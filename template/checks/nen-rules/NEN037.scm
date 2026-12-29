@@ -20,6 +20,9 @@
 ;; levels down; members of the [ROLE-AUDIT] entity excepted) is writable through entity access by a module role a user
 ;; role holds. The audited flow is then optional: the client API writes the member without an audit record. The relink
 ;; of a person to an account is such a flow ([ROLE-GRANT]: it moves treatment relations, and so patient access).
+;; Plus (g) (v0.3.6, proof pilot 10: the Beheerder could grant Zorgverlener to its own account): a [ROLE-GRANT] flow
+;; with no decision (itself or a callee, 1 level) whose expression names the current user ($currentUser or
+;; [%CurrentUser%]). The guard refuses a grant or relink whose target account is the signed-in user.
 ;; Design choice: the clinical grant is allowed only with the audited pattern, not forbidden outright, because specs
 ;; (F9-style "beheerder maakt zorgverleners aan") need someone to onboard clinicians; the audit plus the privacy
 ;; officer's review page make each grant traceable (skill user-lifecycle). Alternative weighed: require four-eyes approval
@@ -36,6 +39,23 @@
               (nen-append-map (lambda (c) (let ((p (and c (assq c table)))) (if p (nen037-changed-members (cdr p) table (- depth 1)) '())))
                               (nen-flow-callees f))
               '())))
+;; (g) per [ROLE-GRANT] flow: no decision (itself or a callee, 1 level) compares with the current user.
+(define (nen037-guard-exprs f table depth)
+  (append (map (lambda (c) (string-downcase (nen-str (property c 'expression "")))) (descendants f 'Microflows$ExpressionSplitCondition))
+          (if (> depth 0)
+              (nen-append-map (lambda (c) (let ((p (and c (assq c table)))) (if p (nen037-guard-exprs (cdr p) table (- depth 1)) '())))
+                              (nen-flow-callees f))
+              '())))
+(define (nen037-self-grant-findings grant-flows)
+  (let ((table (nen-flow-table)))
+    (nen-append-map
+     (lambda (f)
+       (if (pair? (nen-filter (lambda (x) (or (nen-has? x "currentuser") (nen-has? x "%currentuser%"))) (nen037-guard-exprs f table 1)))
+           '()
+           (list (nen-finding "NEN037" 'error (qualified-name f)
+                              "[ROLE-GRANT] flow without a self-grant guard: no decision compares the target account with $currentUser, so the manager can give its own account (or relink itself to) the clinical role and read patient data under its own name; refuse when the target is the current user (skill user-lifecycle)"
+                              "5.15/8.2"))))
+     grant-flows)))
 (define (nen037-member-findings grant-flows audit-names held)
   (let* ((table (nen-flow-table))
          (managed (nen-filter (lambda (m) (and (not (string=? m ""))
@@ -124,5 +144,6 @@
                                   "8.15"))
                '()))))
       audits)
+     (nen037-self-grant-findings (nen-filter (lambda (f) (nen-has? (property f 'documentation "") nen037-grant-marker)) (nen-docs 'Microflow)))
      (nen037-member-findings (nen-filter (lambda (f) (nen-has? (property f 'documentation "") nen037-grant-marker)) (nen-docs 'Microflow))
                              audit-names held))))

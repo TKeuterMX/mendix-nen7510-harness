@@ -340,10 +340,11 @@ SP="$T/setup-app"; mkdir -p "$SP"; git -C "$SP" init -q
 setup_args=(--set ai_tool=claude-code --set model_access=enterprise-zdr --set hosting=mendix-cloud --set vcs_ci=github
   --set log_store=app-entity --set idp=entra-id --set sso_by_agent=prepare --set mfa=idp-enforced --set rest_auth_patient_data=mtls
   --set anonymous=no --set review=human-only --set qsm=no --set profile=middel --set rto=4h --set rpo=1h
-  --set field_encryption=bsn+health+contact --set name_search=plain --set identity_entity=Zorg.Patient --set owner=@team-sec
+  --set field_encryption=bsn+health+contact --set name_search=plain --set app_language=nl_NL --set identity_entity=Zorg.Patient --set owner=@team-sec
   --set "owner_product=P. de Wit" --set "owner_security=S. Jansen" --set owner_privacy=@fg --set owner_dev=@dev --set "owner_management=D. van Dijk")
 expect "setup installs non-interactively (exit 0)" 0 "Bootstrap: record the baseline" -- "$repo/bin/setup" "$SP" "${setup_args[@]}"
 has "setup: owner with spaces round-trips into .nen7510-choices" "$SP/.nen7510-choices" "^owner_product=P\. de Wit$"
+has "setup: app_language into .nen7510-choices (NEN040)" "$SP/.nen7510-choices" "^app_language=nl_NL$"
 has "setup: owner with spaces in keuzes.md" "$SP/keuzes.md" "^\| Directie \(ISMS\) \| D\. van Dijk \|$"
 for f in .github/workflows/nen7510-checks.yml .github/workflows/nen7510-acceptance.yml .github/pull_request_template.md \
          .github/CODEOWNERS checks/check.sh tools/acceptance .claude/settings.json vendor/modules/NEN7513InzageLog.mpk; do

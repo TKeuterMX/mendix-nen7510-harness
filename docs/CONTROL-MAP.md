@@ -23,7 +23,7 @@ The column *Harness reaches* gives the highest level the harness can reach on it
 |---|---|
 | **instruction** | A rule in `AGENTS.md` or a skill. The agent follows it, but it can skip it. |
 | **hook** | A Claude Code deny rule or hook. It blocks locally, in Claude Code only. It does not apply in Copilot, Cursor or cloud threads, and creative shell commands can get around it. |
-| **check** | A rule in `checks/check.sh` (34 NEN rules NEN001–NEN039, BSN001, SECR001, VULN00x, EXC00x). It fails locally through the Stop hook (except NEN013 and EXC00x findings recorded for a person in `docs/open-besluiten.md`) and always in CI. |
+| **check** | A rule in `checks/check.sh` (35 NEN rules NEN001–NEN040, BSN001, SECR001, VULN00x, EXC00x). It fails locally through the Stop hook (except NEN013 and EXC00x findings recorded for a person in `docs/open-besluiten.md`) and always in CI. |
 | **CI** | It blocks the merge for every tool and person, **only if** the customer's platform requires the job in branch protection, CODEOWNERS has real people and admins cannot bypass it. |
 | **evidence** | Generated for the auditor by `tools/` (dossier, release evidence, audit queries, quarterly report). |
 

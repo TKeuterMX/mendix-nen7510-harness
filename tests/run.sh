@@ -8,7 +8,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/.." && pwd)
 check="$repo/template/checks/check.sh"
 rules="NEN001 NEN002 NEN003 NEN004 NEN005 NEN006 NEN007 NEN008 NEN009 NEN010 NEN011 NEN012 NEN013 NEN014 NEN015 NEN016
- NEN017 NEN018 NEN019 NEN020 NEN021 NEN022 NEN024 NEN026 NEN031 NEN032 NEN033 NEN034 NEN035 NEN036 NEN037 NEN038 NEN039"
+ NEN017 NEN018 NEN019 NEN020 NEN021 NEN022 NEN024 NEN026 NEN031 NEN032 NEN033 NEN034 NEN035 NEN036 NEN037 NEN038 NEN039 NEN040"
 fail=0
 now() { python3 -c 'import time; print(time.time())'; }
 secs() { python3 -c "print('%.1fs' % ($2 - $1))"; }
@@ -102,6 +102,10 @@ for pat in "NEN010 .*nanoflow data source" "NEN010 .*fail-open" "NEN010 .*logs n
            "NEN039 error NEN7513InzageLog.InzageEvent: log retention without a \\[LOG-CHAIN-CHECKPOINT\\] entity" \
            "NEN039 error NEN7513InzageLog.OpschonenAan: the module's own log clean-up is switched on" \
            "NEN037 error Zorg.Medewerker: Zorg.Beheerder may change Zorg.Medewerker_Account through entity access" \
+           "NEN034 error Zorg.Inzage_Review: log overview shows the full BSN \\(Zorg.InzageRegel.PatientBSN\\) next to the user" \
+           "NEN035 error Zorg.ExportBestand: export file readable by Zorg.Beheerder without an owner XPath" \
+           "NEN037 error Zorg.ACT_Medewerker_Koppelen: \\[ROLE-GRANT\\] flow without a self-grant guard" \
+           "NEN040 error Settings: the app's default language is en_US, the setup chose app_language=nl_NL" "NEN040 error theme/web/login.html: login page texts are English" \
            "NEN024 warning Zorg.Behandelrelatie: non-clinical user role Beheerder reads every row"; do
   if grep -qE "^$pat" "$out/defects-full.txt"; then row "variant: ${pat%% *} ${pat#* .\*}" PASS ""
   else row "variant: ${pat%% *} ${pat#* .\*}" FAIL "not in defects output"; fi
@@ -137,6 +141,14 @@ printf 'log_store=siem\n' >"$repo/test-app/defects/.nen7510-choices"
 rm -f "$repo/test-app/defects/.nen7510-choices"
 if ! grep -q '^NEN039 ' "$out/log-siem.txt" && grep -q '^NEN038 ' "$out/log-siem.txt"; then row "NEN039 silent with log_store=siem" PASS ""
 else row "NEN039 silent with log_store=siem" FAIL "$(grep '^NEN039' "$out/log-siem.txt" | head -2)"; fi
+# v0.3.6 (pilot 10): a chain without any retention (clean copy minus its [LOG-RETENTION] flow) warns, never errors.
+cp -R "$repo/test-app/clean" "$out/noret"; rm -f "$out/noret/"*.lock
+printf '(import (scheme base) (mendix))\n(remove-element! (quote Zorg.SUB_LogKeten_Opschonen))\n(save!)\n' >"$out/noret.scm"
+"$mendix" script run "$out/noret/NenFixture.mpr" "$out/noret.scm" --value >/dev/null 2>&1
+"$check" --fast "$out/noret" >"$out/noret.txt" 2>&1; rc_r=$?
+if [ "$rc_r" = 0 ] && grep -q '^NEN039 warning NEN7513InzageLog.InzageEvent: no \[LOG-RETENTION\] flow' "$out/noret.txt"
+then row "NEN039 chain without retention: warning only" PASS ""
+else row "NEN039 chain without retention: warning only" FAIL "exit $rc_r; $(grep '^NEN039' "$out/noret.txt" | head -2)"; fi
 
 # --json per docs/CONTRACTS.md
 if python3 - "$out/defects-full.json" "$out/clean-full.json" <<'PY'
