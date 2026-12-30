@@ -5,6 +5,10 @@
                                             (rule and location cells) in the table; else print the open ones, exit 1.
   stop-lib.py digest                        check output on stdin; prints what the agent must read first: the summary,
                                             then every error, then the warnings, at most 40 lines.
+  stop-lib.py elapsed <transcript>          minutes since the first timestamp in the transcript (session time), or
+                                            nothing when unknown. The agent has no clock: the hook shows this so a time
+                                            limit in the task is not misjudged (bench 2026-12-29: 4 of 18 runs stopped
+                                            at 15-21 min saying "my 90 minutes are over").
   stop-lib.py tester <transcript> <report> [<after-line>]
                                             what the transcript says about the independent tester, as key=value lines:
                                             state=ok|running|finished|none, calls=<n>, id=<tool_use id>, why=<text>.
@@ -196,11 +200,40 @@ def tester(transcript, report, after_line=0):
 FINDING = re.compile(r"^[A-Z]+[0-9]+ (error|warning|excepted)")
 
 
+def elapsed(transcript):
+    """Minutes between the first and the last timestamp in the transcript (ISO 8601), printed as an integer."""
+    import datetime
+    first = last = None
+    try:
+        with open(transcript, encoding="utf-8", errors="replace") as f:
+            for line in f:
+                m = re.search(r'"timestamp"\s*:\s*"([0-9T:.+\-]+Z?)"', line)
+                if not m:
+                    continue
+                try:
+                    t = datetime.datetime.fromisoformat(m.group(1).replace("Z", "+00:00"))
+                except ValueError:
+                    continue
+                first = first or t
+                last = t
+    except OSError:
+        return 1
+    if first is None:
+        return 1
+    last = max(last, datetime.datetime.now(datetime.timezone.utc)) if last.tzinfo else last
+    print(int((last - first).total_seconds() // 60))
+    return 0
+
+
 def digest(text):
-    """Errors first, so a long warning list never hides them (the hook shows the first 40 lines)."""
+    """Errors first, so a long warning list never hides them (the hook shows the first 40 lines). The first error that is
+    build work (not a human decision) comes first as "Start with:", so a long list reads as one next step."""
     lines = text.splitlines()
     head = [l for l in lines if l.startswith("summary:") or l.startswith("check.sh:")]
     errors = [l for l in lines if re.match(r"^[A-Z]+[0-9]+ error ", l)]
+    build = [l for l in errors if l.split()[0] not in HUMAN]
+    if build:
+        head = ["Start with: " + build[0], "  (build it with the recipe in its skill, run checks/check.sh --fast, then the next one)"] + head
     warns = [l for l in lines if re.match(r"^[A-Z]+[0-9]+ warning ", l)]
     other = [l for l in lines if l.strip() and l not in head and not FINDING.match(l)
              and not l.startswith(("timing:", "vuln scan:", "secret scan:"))]
@@ -216,6 +249,8 @@ if __name__ == "__main__":
         sys.exit(pending(sys.argv[2]))
     if len(sys.argv) in (4, 5) and sys.argv[1] == "tester":
         sys.exit(tester(sys.argv[2], sys.argv[3], int(sys.argv[4]) if len(sys.argv) == 5 and sys.argv[4].isdigit() else 0))
+    if len(sys.argv) == 3 and sys.argv[1] == "elapsed":
+        sys.exit(elapsed(sys.argv[2]))
     if len(sys.argv) == 2 and sys.argv[1] == "digest":
         sys.exit(digest(sys.stdin.read()))
     print(__doc__)

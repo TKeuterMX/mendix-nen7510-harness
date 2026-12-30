@@ -17,7 +17,7 @@ As much as possible is taken off your hands. Where there is a real choice, you m
 - **Tooling:** only the official, platform-supported Mendix CLI (`mendix`, 0.9.0-beta). Apps on Mendix 11.12 and later.
 - **Test status:**
   - 35 model rules (NEN001–NEN040), with one fixture app per defect class: 128 check tests (`tests/run.sh`).
-  - 114 tool tests incl. setup (`tests/tools/run.sh`), 57 hook tests (`tests/hooks/run.sh`), a real end-to-end acceptance run (6 example specs) and vulnerability/secret-scan tests.
+  - 115 tool tests incl. setup (`tests/tools/run.sh`), 61 hook tests (`tests/hooks/run.sh`), a real end-to-end acceptance run (6 example specs), an end-to-end probe test (`tests/acceptance-runner/probe.sh`) and vulnerability/secret-scan tests.
   - All green: `tests/all.sh`.
 
 ---

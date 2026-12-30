@@ -329,13 +329,46 @@ def prepare_and_start(a, mpr, mx, tdir, data, users, passwords, work, logfile):
     return rt
 
 
+def serve_inputs(a, root, tdir):
+    """Fingerprint of everything --serve builds from: model, users, seed, constants, ports. Same fingerprint = the
+    running app is still the right one (v0.3.7: bench testers restarted the app 5-12 times per session)."""
+    import hashlib
+    h = hashlib.sha256()
+    try:
+        h.update(subprocess.run([os.path.join(root, "tools", "model-sig"), root], capture_output=True, text=True,
+                                timeout=120).stdout.encode())
+    except (OSError, subprocess.TimeoutExpired):
+        h.update(str(time.time()).encode())  # unknown model: never reuse
+    for name in ("users.json", "seed.scm"):
+        p = os.path.join(tdir, name)
+        h.update(name.encode() + (open(p, "rb").read() if os.path.isfile(p) else b"-"))
+    h.update(json.dumps([sorted(a.const), a.port, a.admin_port]).encode())
+    return h.hexdigest()[:16]
+
+
 def serve(a, root, state):
-    """--serve: start the app with synthetic users and data for the tester agent and leave it running."""
-    if os.path.isfile(state):
-        print("acceptance --serve: er draait al een app (zie %s); stop die eerst met tools/acceptance --stop"
-              % os.path.relpath(state, root), file=sys.stderr)
-        return 2
+    """--serve: start the app with synthetic users and data for the tester agent and leave it running. An app that
+    --serve started before is reused when model, users, seed and constants are the same, else stopped and rebuilt."""
     tdir = os.path.abspath(a.dir) if a.dir else os.path.join(root, "tests", "verify")
+    fp = serve_inputs(a, root, tdir)
+    if os.path.isfile(state):
+        try:
+            old = json.load(open(state))
+            os.kill(int(old["pid"]), 0)
+            alive = True
+        except (OSError, ValueError, KeyError):
+            old, alive = {}, False
+        if alive and old.get("inputs") == fp:
+            print("app draait al op %s (pid %d) met hetzelfde model, dezelfde gebruikers, seed en constanten: "
+                  "hergebruikt, niet opnieuw gebouwd\ngegevens: %s\nstoppen: tools/acceptance --stop"
+                  % (old["url"], old["pid"], os.path.relpath(state, root)))
+            return 0
+        print("acceptance --serve: %s; de vorige app wordt gestopt en opnieuw gebouwd"
+              % ("model, gebruikers, seed of constanten veranderd" if alive else "de vorige app draait niet meer"))
+        if alive:
+            stop_served(state)
+        elif os.path.isfile(state):
+            os.remove(state)
     work = tempfile.mkdtemp(prefix="nen-verify-")
     logfile = os.path.join(work, "acceptance.log")
     try:
@@ -355,7 +388,7 @@ def serve(a, root, state):
     info = {"url": rt.url, "pid": rt.proc.pid, "admin_port": rt.admin_port, "admin_pass": rt.admin_pass,
             "users": [{"name": u["name"], "roles": u["roles"], "note": u.get("note", "")} for u in users],
             "passwords_file": pwfile, "work": work, "database_dir": os.path.join(work, "run", "app", "data", "database"),
-            "started": nl.now_iso()}
+            "started": nl.now_iso(), "inputs": fp}
     fd = os.open(state, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(fd, "w") as f:
         json.dump(info, f, indent=1)

@@ -117,6 +117,18 @@ printf '%-58s %s\n' TEST RESULT
 # --help on every tool
 for t in dossier evidence audit kwartaalrapport acceptance; do expect "$t --help" 0 "usage: tools/$t" -- "$P/tools/$t" --help; done
 expect "acceptance --const without Module.Name=value exits 2" 2 "verwacht Module.Naam=waarde" -- "$P/tools/acceptance" --serve --const NoDot=1
+# --serve reuse (v0.3.7): same model, users, seed, constants -> the running app is reused; a dead pid -> rebuilt.
+cat >"$T/serve-test.py" <<'EOF3'
+import json, os, subprocess, sys, types
+sys.path.insert(0, sys.argv[1]); import acceptance as a
+root = sys.argv[2]; st = os.path.join(root, ".nen7510-cache", "verify-run.json"); os.makedirs(os.path.dirname(st), exist_ok=True)
+args = types.SimpleNamespace(dir=None, const=["Zorg.X=1"], port=None, admin_port=None)
+p = subprocess.Popen(["sleep", "60"])
+json.dump({"url": "http://127.0.0.1:1", "pid": p.pid, "inputs": a.serve_inputs(args, root, os.path.join(root, "tests", "verify"))}, open(st, "w"))
+rc = a.serve(args, root, st); print("rc", rc); p.kill()
+EOF3
+expect "acceptance --serve reuses a running app with the same inputs" 0 "hergebruikt, niet opnieuw gebouwd" -- python3 -I "$T/serve-test.py" "$P/tools/lib" "$P"
+rm -f "$P/.nen7510-cache/verify-run.json" "$T/serve-test.py"
 expect "acceptance --const sets the constant in the overlay" 0 "transform! 'TestData.TestWachtwoord .*defaultValue \"t-1\"" -- \
   python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import acceptance as a; print(a.overlay_script({}, [], "", a.parse_consts(["TestData.TestWachtwoord=t-1"])))' "$P/tools/lib"
 

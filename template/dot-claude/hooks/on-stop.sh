@@ -23,9 +23,18 @@ NOTEST_MAX=6      # tries without any valid tester report before the hook stops 
 RUNNING_MAX=3     # turn ends allowed per running background tester call
 MARK="(stop-hook)"  # lines the hook itself writes into DONE.md carry this, so it can take them out again
 
+# Session time from the transcript: the agent has no clock, and a time limit in its task must not be misjudged
+# (bench 2026-12-29: 4 of 18 runs stopped after 15-21 minutes saying their 90 minutes were over).
+clock() { [ -n "${el:-}" ] && echo "Session time so far: $el min (from the transcript). A time limit in your task counts from the session start: compare it with this number before you say time is up." >&2; return 0; }
 giveup() { # $1 counter name, $2 message, $3 details, $4 max tries (default 3)
   local t m="${4:-3}"; t=$(cat "$state/$1" 2>/dev/null || echo 0); t=$((t + 1)); echo "$t" > "$state/$1"
-  if [ "$t" -lt "$m" ]; then echo "$2 (try $t of $m):" >&2; echo "$3" | head -40 >&2; exit 2; fi
+  if [ "$t" -lt "$m" ]; then
+    echo "$2 (try $t of $m):" >&2; clock
+    # Same model as at the previous try: the agent stopped again without building anything.
+    [ "$t" -gt 1 ] && [ "$(cat "$state/$1-sig" 2>/dev/null)" = "${sig:-}" ] && echo "Nothing in the model changed since your previous stop. Stopping again does not end this gate: build the \"Start with\" item now." >&2
+    echo "${sig:-}" > "$state/$1-sig"
+    echo "$3" | head -40 >&2; exit 2
+  fi
   # Giving up means the work is not verified: DONE.md must say so before the agent may stop. One extra chance (a
   # separate counter), then the hook stops anyway, so it never loops.
   if ! grep -Eqi "not verified|niet geverifieerd" DONE.md 2>/dev/null && [ "$(cat "$state/$1-final" 2>/dev/null || echo 0)" = 0 ]; then
@@ -45,6 +54,7 @@ tp=$(printf '%s' "$input" | python3 -c 'import json,sys
 try: print(json.load(sys.stdin).get("transcript_path",""))
 except Exception: print("")' 2>/dev/null)
 [ -n "$tp" ] && [ -f "$tp" ] || tp=""
+el=""; [ -n "$tp" ] && el=$(python3 -I "$lib" elapsed "$tp" 2>/dev/null)
 
 # Gate 1: checks. The signature covers every model file (tools/model-sig), so nested mprcontents edits count.
 if [ -x tools/model-sig ]; then sig=$(tools/model-sig); else sig=$( (ls -laR *.mpr mprcontents 2>/dev/null) | shasum | cut -c1-16); fi
@@ -105,7 +115,7 @@ how="Run the tester subagent in the foreground and wait for its reply: Agent too
 # No valid tester report: never a give-up via "not verified" (only a real tester's partial/blocked report allows that).
 notest() { # $1 message, $2 details
   local t; t=$(cat "$state/ntries" 2>/dev/null || echo 0); t=$((t + 1)); echo "$t" > "$state/ntries"
-  if [ "$t" -lt "$NOTEST_MAX" ]; then echo "$1 (try $t of $NOTEST_MAX; \"not verified\" in DONE.md does not end this gate):" >&2; echo "$2" | head -20 >&2; exit 2; fi
+  if [ "$t" -lt "$NOTEST_MAX" ]; then echo "$1 (try $t of $NOTEST_MAX; \"not verified\" in DONE.md does not end this gate):" >&2; clock; echo "$2" | head -20 >&2; exit 2; fi
   echo 0 > "$state/ntries"
   mark "NIET GEVERIFIEERD: geen tester-run $MARK - na $NOTEST_MAX pogingen geen rapport van de tester voor dit model ($msig): $1. Niets in dit bestand is door een onafhankelijke tester gezien."
   echo "$1 ($NOTEST_MAX tries); stopping. The hook wrote \"NIET GEVERIFIEERD: geen tester-run\" into DONE.md."; exit 0

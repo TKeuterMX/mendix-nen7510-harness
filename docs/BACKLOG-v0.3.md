@@ -134,3 +134,20 @@ Sources: the proof pilots and the external review of December 2026. Order follow
 - **NEN038 follow-ups:** detect that the after-startup flow reads the gate and deactivates local accounts, and that the provisioning flow checks `amr`/`acr`; verify the OIDC SSO token/claims access path for the MFA check on a real Entra ID tenant.
 - **NEN037 follow-ups:** detect whether the `[ROLE-GRANT]` flow really changes `System.User.UserRoles` and records old roles and reason (now: marker plus a create of a `[ROLE-AUDIT]` entity); optional four-eyes approval for clinical grants; a language check if a setup choice `ui_language` is added (the CLI exposes `(default-language)` cheaply).
 - **Pilot check:** run a pilot with `field_encryption=bsn+health+contact` and confirm agents build the before-commit and the blind-index search without loops.
+
+## Done in v0.3.7 (benchmark findings: faster tester and checks, same controls)
+Benchmark 2026-12-29 (54 runs, arms A/A+/B): B cost ~2.5x and took 65 vs ~22 min. The checks themselves cost 2-6 min
+per run; the tester took 50-70% of a B run (5-12 app starts, 12-34 hand-written Playwright runs), and 4 of 18 B runs
+stopped after 15-21 min saying their 90 minutes were over, after repeated stop-hook rounds without building anything.
+- Stop hook: shows the session time from the transcript ("Session time so far: N min"), puts the first build-work error
+  first as "Start with:", and says so when the agent stops again without any model change.
+- `tools/acceptance --serve`: reuses a running app when model, users, seed, constants and ports are the same; rebuilds
+  by itself when they differ (no more "stop it first" error round).
+- New `tools/probe`: standard probes the tester used to hand-write: default admin password, legacy /xas/ XPath read,
+  reads by object id over each entity's id range per user (strict mode does not stop those), login page language.
+  E2E test `tests/acceptance-runner/probe.sh`: clean app 0 foreign patients by id, planted defect 2.
+- Tester agent: keeps the app running, runs `tools/probe` before its walk, one script per role or flow, and on a retest
+  reruns its existing scripts unchanged instead of rewriting them.
+- Sandbox exclusions: `tools/probe *` added (docs/claude-code-user-settings.md).
+Open for v0.4: start-run/agent timeouts must kill the agent's process group (orphaned `mendix mcp serve` locks the
+model); give agents their own GRADLE_USER_HOME when several experiments share a Mac; measure v0.3.7 on a pilot.

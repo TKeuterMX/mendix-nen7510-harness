@@ -178,7 +178,16 @@ t "lock 4th time in a row counts as a try" "2 1" "$(run) $(cat .claude/.stop-sta
 w=""; for i in $(seq 1 45); do w="${w}echo \"CW0094 warning Zorg.P$i: w\"\n"; done
 printf "#!/bin/sh\n${w}echo \"NEN033 error Zorg.Notitie: readable (control 8.3)\"\necho \"summary: 1 error\"\nexit 1\n" > checks/check.sh
 err=$(printf '{"transcript_path":"%s"}' "$tr" | CLAUDE_PROJECT_DIR=$T bash .claude/hooks/on-stop.sh 2>&1 >/dev/null)
-t "the error is shown although 45 warnings came first" 1 "$(printf '%s\n' "$err" | grep -c '^NEN033 error')"; reset
+t "the error is shown although 45 warnings came first" 1 "$(printf '%s\n' "$err" | grep -c '^NEN033 error')"
+t "the first build-work error comes first as Start with" 1 "$(printf '%s\n' "$err" | grep -c '^Start with: NEN033 error')"
+# Session clock (v0.3.7): the agent has no clock; the hook shows the minutes since the first transcript timestamp.
+printf '{"type":"user","timestamp":"%s","message":{"content":"start"}}\n' "$(python3 -c 'import datetime as d; print((d.datetime.now(d.timezone.utc)-d.timedelta(minutes=30)).strftime("%Y-%m-%dT%H:%M:%S.000Z"))')" > "$tr.new"; cat "$tr" >> "$tr.new"; mv "$tr.new" "$tr"
+err=$(printf '{"transcript_path":"%s"}' "$tr" | CLAUDE_PROJECT_DIR=$T bash .claude/hooks/on-stop.sh 2>&1 >/dev/null)
+t "session time is shown (30 min)" 1 "$(printf '%s\n' "$err" | grep -cE '^Session time so far: 3[01] min')"
+t "a stop without any model change is named" 1 "$(printf '%s\n' "$err" | grep -c '^Nothing in the model changed since your previous stop')"
+echo z >> App.mpr
+err=$(printf '{"transcript_path":"%s"}' "$tr" | CLAUDE_PROJECT_DIR=$T bash .claude/hooks/on-stop.sh 2>&1 >/dev/null)
+t "after a model change the no-change line is gone" 0 "$(printf '%s\n' "$err" | grep -c '^Nothing in the model changed')"; reset
 
 # No git: the tester gate always applies.
 rm -rf .git; printf '#!/bin/sh\nexit 0\n' > checks/check.sh; rm -f docs/verify/report.md .claude/.stop-state/passed
