@@ -8,7 +8,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/.." && pwd)
 check="$repo/template/checks/check.sh"
 rules="NEN001 NEN002 NEN003 NEN004 NEN005 NEN006 NEN007 NEN008 NEN009 NEN010 NEN011 NEN012 NEN013 NEN014 NEN015 NEN016
- NEN017 NEN018 NEN019 NEN020 NEN021 NEN022 NEN024 NEN026 NEN031 NEN032 NEN033 NEN034 NEN035 NEN036 NEN037 NEN038 NEN039 NEN040"
+ NEN017 NEN018 NEN019 NEN020 NEN021 NEN022 NEN024 NEN026 NEN031 NEN032 NEN033 NEN034 NEN035 NEN036 NEN037 NEN038 NEN039 NEN040 NEN041"
 fail=0
 now() { python3 -c 'import time; print(time.time())'; }
 secs() { python3 -c "print('%.1fs' % ($2 - $1))"; }
@@ -79,6 +79,8 @@ for pat in "NEN010 .*nanoflow data source" "NEN010 .*fail-open" "NEN010 .*logs n
            "NEN013 .*Zorg.Afspraak: tagged" "NEN013 .*Zorg.Notitie: listed" "NEN018 .*REST operation" "NEN018 .*SOAP operation" \
            "NEN012 .*SUB_Noodtoegang_Open: callable" "NEN020 .*Data grid 2" "NEN020 .*export button" "NEN020 .*Log_Uitwisseling" \
            "NEN032 warning ProjectSecurity: administrator account MxAdmin" "NEN022 .*http://" "NEN022 .*literal password" \
+           "NEN022 error Zorg.DS_Agenda: calls a service over plain http://" "NEN022 warning Zorg.DS_AgendaLetterlijk: calls a service at a literal address" \
+           "NEN041 error Zorg.DS_Agenda: callable by Zorg.Zorgverlener, gets Zorg.AfspraakWeergave from an external system and logs no inzage" \
            "NEN031 .*BCrypt" "NEN031 .*strict page URL" "NEN009 .*Patient_Export" \
            "NEN033 .*Zorg.Uitslag: dossier content readable" "NEN033 .*Zorg.PatientKaart: marked \\[PATIENT-IDENTITY\\] but holds" \
            "NEN012 .*DS_Uitslag_ZonderLog: dossier-view marker" "NEN013 .*Zorg.PatientKaart: marked \\[PATIENT-IDENTITY\\] but not listed" \
@@ -110,6 +112,23 @@ for pat in "NEN010 .*nanoflow data source" "NEN010 .*fail-open" "NEN010 .*logs n
   if grep -qE "^$pat" "$out/defects-full.txt"; then row "variant: ${pat%% *} ${pat#* .\*}" PASS ""
   else row "variant: ${pat%% *} ${pat#* .\*}" FAIL "not in defects output"; fi
 done
+
+# NEN042 (v0.3.8): FeedbackModule from the blank app warns while feedback_widget=remove (default); keep-with-reason clears it.
+if grep -q '^NEN042 warning FeedbackModule' "$out/defects-full.txt"; then row "NEN042 warns on FeedbackModule (default remove)" PASS ""
+else row "NEN042 warns on FeedbackModule (default remove)" FAIL "$(grep '^NEN042' "$out/defects-full.txt" | head -2)"; fi
+printf 'feedback_widget=keep-with-reason\n' >"$repo/test-app/defects/.nen7510-choices"
+"$check" --fast "$repo/test-app/defects" >"$out/fb-keep.txt" 2>&1; rm -f "$repo/test-app/defects/.nen7510-choices"
+if ! grep -q '^NEN042 ' "$out/fb-keep.txt"; then row "NEN042 keep-with-reason: no finding" PASS ""; else row "NEN042 keep-with-reason: no finding" FAIL "$(grep '^NEN042' "$out/fb-keep.txt" | head -2)"; fi
+# NEN013 with "none identity" (setup identity_entity=none, v0.3.8): every persistent [NEN7513] entity is an error.
+cp "$repo/test-app/clean/checks/dossier-entities.txt" "$out/de.bak"
+printf '# no patient data stored\nnone identity\n' >"$repo/test-app/clean/checks/dossier-entities.txt"
+"$check" --fast "$repo/test-app/clean" >"$out/id-none.txt" 2>&1; cp "$out/de.bak" "$repo/test-app/clean/checks/dossier-entities.txt"
+if grep -q '^NEN013 error Zorg.Notitie: persistent \[NEN7513\] entity, while checks/dossier-entities.txt says the app stores no patient data' "$out/id-none.txt" \
+   && grep -q '^NEN013 error Zorg.Patient: marked \[PATIENT-IDENTITY\]' "$out/id-none.txt"
+then row "NEN013 none identity: stored patient data fails" PASS "$(grep -c '^NEN013 error' "$out/id-none.txt") errors"
+else row "NEN013 none identity: stored patient data fails" FAIL "$(grep '^NEN013' "$out/id-none.txt" | head -3)"; fi
+python3 -I -c 'import sys,os,tempfile; sys.path.insert(0, sys.argv[1]); import report as r; d=tempfile.mkdtemp(); os.makedirs(d+"/checks"); open(d+"/checks/dossier-entities.txt","w").write("none identity\n"); sys.exit(0 if r.dossier_findings(d, set(), set()) == [] else 1)' "$repo/template/checks" \
+  && row "NEN013 none identity: no stored patient data is clean" PASS "" || row "NEN013 none identity: no stored patient data is clean" FAIL ""
 
 # NEN036 follows the setup choices in .nen7510-choices. none-with-reason (defects): one error "field-encryption" for a
 # person, the plain-attribute findings become warnings. name_search=exact-hash (clean): the plain Naam is reported.

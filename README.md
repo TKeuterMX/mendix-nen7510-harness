@@ -16,7 +16,7 @@ As much as possible is taken off your hands. Where there is a real choice, you m
 **Status:** work in progress (December 2026).
 - **Tooling:** only the official, platform-supported Mendix CLI (`mendix`, 0.9.0-beta). Apps on Mendix 11.12 and later.
 - **Test status:**
-  - 35 model rules (NEN001–NEN040), with one fixture app per defect class: 128 check tests (`tests/run.sh`).
+  - 37 model rules (NEN001–NEN042), with one fixture app per defect class: 136 check tests (`tests/run.sh`).
   - 115 tool tests incl. setup (`tests/tools/run.sh`), 61 hook tests (`tests/hooks/run.sh`), a real end-to-end acceptance run (6 example specs), an end-to-end probe test (`tests/acceptance-runner/probe.sh`) and vulnerability/secret-scan tests.
   - All green: `tests/all.sh`.
 
@@ -118,7 +118,9 @@ To run setup without prompts (for example in a script), pass every choice with `
 | `field_encryption` | Which personal data does the app encrypt per field (backup on the street)? | `bsn+health+contact` (recommended: BSN, date of birth, address and contact details, dossier free text), `bsn+health` (BSN and dossier free text), `none-with-reason` (needs `field_encryption_reason=<risk-analysis reference>`; NEN036 blocks until a person records the exception) |
 | `name_search` | How is the patient name stored? | `plain` (readable: partial name search works, a dump shows names), `exact-hash` (encrypted plus a blind index on the normalised surname: exact surname search only, no partial search, no sort on name) |
 | `app_language` | In which language does the app work? | `nl_NL` (Dutch: `dd-MM-yyyy`, Dutch system texts; recommended for Dutch healthcare), `en_GB`, `en_US`; NEN040 checks the default language and the static login page |
-| `identity_entity` | Which entity is the patient identity entity (name, BSN, date of birth only)? | `Module.Entity`, e.g. `Zorg.Patient`; written as `<Entity> identity` into `checks/dossier-entities.txt`, so the agent never parks this decision |
+| `identity_entity` | Which entity is the patient identity entity (name, BSN, date of birth only)? | `Module.Entity`, e.g. `Zorg.Patient`; written as `<Entity> identity` into `checks/dossier-entities.txt`, so the agent never parks this decision. `none` (v0.3.8) with `identity_reason` (why, and which system is the source): the app stores no patient data; then every persistent `[NEN7513]` entity fails NEN013 |
+| `feedback_widget` | What does the app do with the blank app's FeedbackModule (feedback with a screenshot to the Mendix Portal)? | `remove` (recommended; NEN042 warns while the module is there), `keep-with-reason` (+ `feedback_reason`) |
+| `app_ai` | Does the app itself use AI (GenAI, Agent Commons, chat)? | `none`, `mendix-genai-eu`, `other-with-reason` (+ `app_ai_reason`); skill `ai-in-app` |
 | `dossier_content` (optional) | Which entities are dossier content, classified now? | `Module.E1,Module.E2`; each written as a line into `checks/dossier-entities.txt`. Not given: the agent proposes them in `docs/open-besluiten.md` and a person decides later |
 | `owner`, `owner_product`, `owner_security`, `owner_privacy`, `owner_dev`, `owner_management` | Who owns what | free text (names or handles) |
 
@@ -210,7 +212,7 @@ Rules look at the app's own modules, plus the `NEN7513InzageLog` module even whe
 | NEN019 | error | Offline profile synchronises dossier data to the device | 8.1, 8.3 |
 | NEN020 | error | Excel/CSV export on a grid over dossier data (classic grid and Data grid 2) | 8.12, NEN 7513 |
 | NEN021 | error | Test, seed or demo module reachable in production | 8.31, 8.33 |
-| NEN022 | error | Consumed service over `http://` or with a literal password | 8.24, 8.9 |
+| NEN022 | error/warning | Consumed service over `http://` or with a literal password; v0.3.8: also a Call REST address (CLI 0.9.0 keeps it in `customLocationTemplate`, which the rule missed), and a warning for a literal address that is not taken from a constant | 8.24, 8.9 |
 | NEN024 | warning | Role design that widens access (`manageAllRoles` on a non-admin role, guest sharing a clinical module role); `manageAllRoles` only in an app without a clinical role, else NEN037. Also a non-clinical role (privacy officer, manager) that reads every row (no XPath) of an entity linked to the `[PATIENT-IDENTITY]` entity, such as treatment relations or emergency accesses with their free-text reasons | 5.15, 5.18 |
 | NEN026 | error | A user role can create, change or delete inzage-log records | 8.15, NEN 7513 |
 | NEN027 | warning | Microflow marked `[BREAK-THE-GLASS]` (emergency access): listed for CODEOWNER review. NEN012/NEN018 accept such a flow only when it logs the access and takes a reason. | 8.3, break-the-glass |
@@ -224,6 +226,8 @@ Rules look at the app's own modules, plus the `NEN7513InzageLog` module even whe
 | NEN038 | error | Sign-in outside local test (`idp`, `sso_by_agent`, `mfa`): a local-login gate constant (`LokaalInloggenToegestaan`) that defaults to true; with `sso_by_agent=yes/prepare` no SSO configuration (OIDC/SAML module or `SSO_*` constants) or no gate constant; `sso_by_agent=no` (location `sso`) and `mfa=none-with-reason` (location `mfa`) as one error each that a person clears with an exception. MFA itself is enforced at the IdP (evidence, not lintable) | 8.5, 5.17 |
 | NEN039 | error | NEN 7513 log not tamper-evident with `log_store=app-entity`: no `[LOG-CHAIN]` seal entity, or one without `Volgnummer`/`VorigeHash`/`Hash` or the association to `InzageEvent`, writable by a user role, without a sealing flow that calls HMAC, or without a `[LOG-CHAIN-VERIFY]` flow. Retention: a flow that deletes events must be `[LOG-RETENTION]`, delete the seals sorted on `Volgnummer`, write an HMAC-sealed `[LOG-CHAIN-CHECKPOINT]` (`Volgnummer`, `Hash`, `Zegel`; read by the verify flow, append-only); the module's own clean-up (`OpschonenAan`) not switched on in the model v0.3.6: a chain without any retention (module clean-up off, no `[LOG-RETENTION]` flow) is a warning. | 8.15, NEN 7513 |
 | NEN040 | error | App language (`app_language`, default `nl_NL`): the app's default language differs from the setup choice, or with a Dutch choice `theme/web/login.html` keeps the blank app's English texts (pilot 10: both apps stayed `en_US`: English login, platform texts and `MM/dd/yyyy` on a Dutch spec). Fix: `(set-default-language! "nl_NL")`, which also fills Mendix's built-in Dutch system texts | 5.10 |
+| NEN041 | error | A flow a user role may call that gets patient data from an external system (Call REST, REST operation, web service, import) and returns or creates `[NEN7513]` objects without logging (`Log_Inzage`, `Log_Zoekactie`, `Log_Uitwisseling`, up to 3 levels down). Feedback balie-app: live EPD data in a non-persistent entity had no finding | 8.15, NEN 7513 |
+| NEN042 | warning/error | FeedbackModule (screenshot feedback to the Mendix Portal) in the app while `feedback_widget=remove` (warning), or a feedback widget on a page or layout of the app (error) | 8.12, 5.14 |
 | BSN001 | error | A 9-digit number that passes the elfproef, near a patient word, in a tracked file (test BSNs starting with 999 pass) | 5.34, 8.33 |
 | SECR001 | error | Secret in a tracked file: private key, cloud or Git token, or a high-entropy password/token assignment (values masked; gitleaks merged when installed) | 5.17, 8.9, 8.12 |
 | VULN001 | error | Known vulnerability (CVSS ≥ 7, HIGH/CRITICAL or unrated) in a JAR, widget or module, from OSV, with the fixed version (full mode) | 8.8 |

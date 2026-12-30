@@ -46,6 +46,13 @@ One outer predicate, the two paths in parentheses joined by `or`. Two bracketed 
 - Index every attribute and association used in these XPaths (single-attribute index per attribute: `Start`, `Einde`, `VerlooptOp`).
 - Write the grants with the official CLI's security skill: `mendix skills show mendix-security` (`grant!`, `set-entity-access!`, `entity-access-view`). Read `entity-access-view` back after each change.
 
+## Roles without a treatment relationship (desk, planning, secretariat)
+A desk employee (balie) checks patients in, a planner moves appointments: they have no treatment relationship and must not get emergency access as a work-around. Give them **access by appointment** instead:
+- Scope: patients with an appointment at the employee's own department (association from the employee to `Afdeling`) today, or in the planning window the spec names; XPath on the identity entity: `[Zorg.Afspraak_Patient/Zorg.Afspraak[Zorg.Afspraak_Afdeling/Zorg.Afdeling/Zorg.Afdeling_Medewerker/Zorg.Medewerker/Zorg.Medewerker_Account = '[%CurrentUser%]' and Datum >= '[%BeginOfCurrentDay%]' and Datum < '[%BeginOfTomorrow%]']]` (adapt names; the treatment relationship rule stays for clinicians).
+- Minimal fields: a non-persistent view with name, date of birth and appointment time; no BSN unless the spec says why, never dossier content.
+- Every list is logged: the data-source flow calls `Log_Zoekactie` with the patients it returns (skill `inzage-logging`; with a live source, step 9).
+- In the role matrix (`docs/autorisatiemodel.md`, row "Administratieve medewerkers") and in the spec's access table, with the reason. Acceptance tests: the desk sees today's patients of its own department only; not yesterday's, not another department's, not by URL or by id (the tester's `tools/probe` shows reads by id per user).
+
 ## App security
 - Security level Production, strict mode on, demo users off, anonymous access off (unless `keuzes.md` says yes, and then the anonymous role reads no `[NEN7513]` entity).
 - Account management is its own role with its own module role, never `Administration.Administrator` and never clinical itself; a clinical role is granted only through an audited `[ROLE-GRANT]` flow that writes an append-only `[ROLE-AUDIT]` record (skill `user-lifecycle`, NEN037).

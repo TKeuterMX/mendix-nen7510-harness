@@ -352,11 +352,23 @@ SP="$T/setup-app"; mkdir -p "$SP"; git -C "$SP" init -q
 setup_args=(--set ai_tool=claude-code --set model_access=enterprise-zdr --set hosting=mendix-cloud --set vcs_ci=github
   --set log_store=app-entity --set idp=entra-id --set sso_by_agent=prepare --set mfa=idp-enforced --set rest_auth_patient_data=mtls
   --set anonymous=no --set review=human-only --set qsm=no --set profile=middel --set rto=4h --set rpo=1h
-  --set field_encryption=bsn+health+contact --set name_search=plain --set app_language=nl_NL --set identity_entity=Zorg.Patient --set owner=@team-sec
+  --set field_encryption=bsn+health+contact --set name_search=plain --set app_language=nl_NL --set feedback_widget=remove --set app_ai=none --set identity_entity=Zorg.Patient --set owner=@team-sec
   --set "owner_product=P. de Wit" --set "owner_security=S. Jansen" --set owner_privacy=@fg --set owner_dev=@dev --set "owner_management=D. van Dijk")
 expect "setup installs non-interactively (exit 0)" 0 "Bootstrap: record the baseline" -- "$repo/bin/setup" "$SP" "${setup_args[@]}"
 has "setup: owner with spaces round-trips into .nen7510-choices" "$SP/.nen7510-choices" "^owner_product=P\. de Wit$"
 has "setup: app_language into .nen7510-choices (NEN040)" "$SP/.nen7510-choices" "^app_language=nl_NL$"
+has "setup: feedback_widget into .nen7510-choices (NEN042)" "$SP/.nen7510-choices" "^feedback_widget=remove$"
+has "setup: app_ai into .nen7510-choices (skill ai-in-app)" "$SP/.nen7510-choices" "^app_ai=none$"
+# identity_entity=none (v0.3.8): needs a reason; writes "none identity"; dossier_content is refused with it.
+SN="$T/setup-none"; mkdir -p "$SN"; git -C "$SN" init -q
+none_args=(); for a in "${setup_args[@]}"; do [ "$a" = "identity_entity=Zorg.Patient" ] && a="identity_entity=none"; none_args+=("$a"); done
+expect "setup: identity_entity=none without a reason exits 2" 2 "identity_entity=none needs a reason" -- "$repo/bin/setup" "$SN" "${none_args[@]}"
+expect "setup: identity_entity=none with a reason installs" 0 "identity_entity=none: the app stores no patient data" -- "$repo/bin/setup" "$SN" "${none_args[@]}" --set "identity_reason=EPD is leidend, alleen live gelezen"
+has "setup: none identity in checks/dossier-entities.txt" "$SN/checks/dossier-entities.txt" "^none identity$"
+has "setup: the none reason in keuzes.md" "$SN/keuzes.md" "de app slaat geen patiëntgegevens op. Reden: EPD is leidend"
+ai_args=(); for a in "${setup_args[@]}"; do [ "$a" = "app_ai=none" ] && a="app_ai=other-with-reason"; ai_args+=("$a"); done
+mkdir -p "$T/setup-ai"
+expect "setup: app_ai=other-with-reason without a reason exits 2" 2 "missing choice app_ai_reason" -- "$repo/bin/setup" "$T/setup-ai" "${ai_args[@]}"
 has "setup: owner with spaces in keuzes.md" "$SP/keuzes.md" "^\| Directie \(ISMS\) \| D\. van Dijk \|$"
 for f in .github/workflows/nen7510-checks.yml .github/workflows/nen7510-acceptance.yml .github/pull_request_template.md \
          .github/CODEOWNERS checks/check.sh tools/acceptance .claude/settings.json vendor/modules/NEN7513InzageLog.mpk; do

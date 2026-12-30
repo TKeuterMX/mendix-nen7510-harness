@@ -1,4 +1,4 @@
-// VOORBEELD - pas aan aan docs/spec.md (sectie 7). NEN 7510 8.3, 8.26: een zorgverlener zonder behandelrelatie ziet de
+// VOORBEELD - pas aan aan docs/spec.md (sectie 9). NEN 7510 8.3, 8.26: een zorgverlener zonder behandelrelatie ziet de
 // patient niet: niet in de lijst, niet via een directe URL, en niet door een opgenomen /xas/-verzoek opnieuw af te spelen.
 'use strict';
 const { test, after } = require('node:test');

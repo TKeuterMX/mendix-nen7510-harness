@@ -99,8 +99,20 @@ def dossier_findings(root, tagged, identity=None):
         return [finding("NEN013", "error", rel, "missing: list the %d [NEN7513]-tagged entities in it (%s)"
                         % (len(tagged), ", ".join(sorted(tagged))), "5.12/NEN 7513", "nen")]
     rows = [s.split() for _, s in read_lines(path)]
-    listed = {r[0] for r in rows}
     out = []
+    # "none identity" (setup identity_entity=none, v0.3.8): a person chose to store no patient data, the source system
+    # leads. Then no persistent [NEN7513] entity and no [PATIENT-IDENTITY] mark may exist at all, so the choice cannot
+    # quietly hide stored patient data.
+    if any(len(r) > 1 and r[0].lower() == "none" and r[1].lower() == "identity" for r in rows):
+        for e in sorted(tagged):
+            out.append(finding("NEN013", "error", e, "persistent [NEN7513] entity, while %s says the app stores no patient "
+                               "data (identity_entity=none): store nothing, or let a person change that choice by PR "
+                               "(setup --set identity_entity=<Module.Entity>)" % rel, "5.12/NEN 7513", "nen"))
+        for e in sorted(identity or set()):
+            out.append(finding("NEN013", "error", e, "marked [PATIENT-IDENTITY], while %s says identity_entity=none" % rel,
+                               "5.12/NEN 7513", "nen"))
+        return out
+    listed = {r[0] for r in rows}
     if identity is not None:
         listed_id = {r[0] for r in rows if len(r) > 1 and r[1].lower() == "identity"}
         for e in sorted(identity - listed_id):

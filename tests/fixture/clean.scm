@@ -353,4 +353,15 @@
 (transform! (car (documents 'ProjectSecurity)) (lambda (root) (with root 'strictMode #t)))
 ;; NEN040 (v0.3.6): Dutch default language (app_language defaults to nl_NL).
 (allow-marketplace-writes (set-default-language! "nl_NL"))
+;; NEN041 + NEN022 (v0.3.8): live EPD data, address from a constant, inzage logged before the list is returned.
+(create-constant! 'Zorg 'EpdUrl 'String "")
+(add-domain! '(domain Zorg (entities (AfspraakWeergave (persistable #f) (attributes (Naam String 200) (Patientnummer String 20))))))
+(set-documentation! 'Zorg.AfspraakWeergave "Afspraak van vandaag uit het EPD (niet opgeslagen). [NEN7513]")
+(create-microflow! 'Zorg
+ '(microflow DS_Agenda (returns (list Zorg.AfspraakWeergave))
+    (1 call-rest get "{1}/fhir/Appointment" "@Zorg.EpdUrl" (result Antwoord String))
+    (2 create-list Lijst Zorg.AfspraakWeergave)
+    (3 call NEN7513InzageLog.Log_Inzage (IdentificatorType "'Agenda'") (Identificator "'vandaag'"))
+    (4 end "$Lijst")))
+(transform! 'Zorg.DS_Agenda (lambda (r) (with r 'allowedModuleRoles '(Zorg.Zorgverlener))))
 (save!)

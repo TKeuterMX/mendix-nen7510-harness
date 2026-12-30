@@ -106,7 +106,8 @@ t1=$(date +%s)
 rules_dir="$here/nen-rules"
 # Setup choices the rules need (.nen7510-choices; docs/CONTRACTS.md). No file or an unknown value: the strictest
 # (field_encryption=bsn+health+contact, name_search=plain, sso_by_agent=yes, mfa=idp-enforced, log_store=app-entity).
-# NEN036 reads the first two, NEN038 sso_by_agent and mfa, NEN039 log_store, NEN040 app_language (default nl_NL).
+# NEN036 reads the first two, NEN038 sso_by_agent and mfa, NEN039 log_store, NEN040 app_language (default nl_NL),
+# NEN042 feedback_widget (default remove); app_ai (default none) is recorded for the skill ai-in-app.
 choice() { sed -n "s/^$1=//p" "$root/.nen7510-choices" 2>/dev/null | head -1; }
 field_encryption=$(choice field_encryption)
 case "$field_encryption" in bsn+health+contact|bsn+health|none-with-reason) ;; *) field_encryption="bsn+health+contact" ;; esac
@@ -120,6 +121,10 @@ log_store=$(choice log_store)
 case "$log_store" in app-entity|advanced-audit-trail|siem) ;; *) log_store="app-entity" ;; esac
 app_language=$(choice app_language)
 case "$app_language" in [a-z][a-z]_[A-Z][A-Z]) ;; *) app_language="nl_NL" ;; esac
+feedback_widget=$(choice feedback_widget)   # NEN042 (v0.3.8)
+case "$feedback_widget" in remove|keep-with-reason) ;; *) feedback_widget="remove" ;; esac
+app_ai=$(choice app_ai)                     # skill ai-in-app (v0.3.8)
+case "$app_ai" in none|mendix-genai-eu|other-with-reason) ;; *) app_ai="none" ;; esac
 run_rules() { # $1 = output file, rest = rule files
   local out="$1"; shift
   local script="$work/rules.scm" f calls=""
@@ -131,6 +136,8 @@ run_rules() { # $1 = output file, rest = rule files
     echo "(define nen-mfa \"$mfa\")"
     echo "(define nen-log-store \"$log_store\")"
     echo "(define nen-app-language \"$app_language\")"
+    echo "(define nen-feedback-widget \"$feedback_widget\")"
+    echo "(define nen-app-ai \"$app_ai\")"
     cat "$rules_dir/_lib.scm" "$@"
     echo '(show (string-append "#modules|" (string-join (map nen-str (nen-module-names)) " ")))'
     echo '(show (string-append "#dossier|" (string-join (map nen-str (nen-dossier-persistent-names)) " ")))'

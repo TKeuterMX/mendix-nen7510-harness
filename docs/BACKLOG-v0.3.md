@@ -151,3 +151,21 @@ stopped after 15-21 min saying their 90 minutes were over, after repeated stop-h
 - Sandbox exclusions: `tools/probe *` added (docs/claude-code-user-settings.md).
 Open for v0.4: start-run/agent timeouts must kill the agent's process group (orphaned `mendix mcp serve` locks the
 model); give agents their own GRADLE_USER_HOME when several experiments share a Mac; measure v0.3.7 on a pilot.
+
+## Done in v0.3.8 (feedback from the balie-app session, 2026-12-30)
+- NEN041 (new, error): a callable flow that gets patient data from an external system (Call REST, REST operation, web
+  service, import) and returns or creates `[NEN7513]` objects must log (Log_Inzage/Log_Zoekactie/Log_Uitwisseling).
+- NEN022: Call REST addresses are in `customLocationTemplate` in CLI 0.9.0; the rule read `customLocation` and missed
+  every literal http:// address. Fixed; plus a warning for a literal address not taken from a constant.
+- `identity_entity=none` (+ `identity_reason`): an app that stores no patient data can go green; the line `none identity`
+  makes every persistent `[NEN7513]` entity and `[PATIENT-IDENTITY]` mark an NEN013 error.
+- NEN042 (new): FeedbackModule warning (default `feedback_widget=remove`), error for a feedback widget on an app page or
+  layout (that error path has no fixture: the CLI cannot place the widget; tested only by reading). Setup choice
+  `feedback_widget`.
+- Skill `ai-in-app` (new) and setup choice `app_ai`; spec section 8 "AI in de app"; AGENTS.md rules for live sources
+  and AI in the app.
+- Skills: `inzage-logging` step 9 (live source), `access-model-zorg` "access by appointment" for desk roles,
+  `intent-spec` one approval round for intent + spec + proposed choices; spec template now has the same ten sections
+  as the skill (Taal en formaten added), acceptance tests refer to section 9.
+Open for v0.4: a rule for AI tool microflows (entity access, logging, confirmation) after checking on a real Agent
+Commons app whether tools run with the user's or system rights; example acceptance test for the desk role.

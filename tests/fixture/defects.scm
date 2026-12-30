@@ -380,4 +380,21 @@
 (grant! 'Zorg.Behandelrelatie 'Zorg.Beheerder 'read-only)
 (set-properties! (named 'NEN7513InzageLog (modules)) '((fromAppStore #t) (appStoreVersion "1.0.0")))
 (set-properties! (named 'Encryption (modules)) '((fromAppStore #t) (appStoreVersion "11.1.3")))
+;; NEN041 + NEN022 (v0.3.8, feedback balie-app): patient data live from the EPD into a non-persistent [NEN7513]
+;; entity, over plain http, without an inzage log; and a logged call at a literal https address (NEN022 warning).
+(add-domain! '(domain Zorg (entities (AfspraakWeergave (persistable #f) (attributes (Naam String 200) (Patientnummer String 20))))))
+(set-documentation! 'Zorg.AfspraakWeergave "Afspraak van vandaag uit het EPD (niet opgeslagen). [NEN7513]")
+(create-microflow! 'Zorg
+ '(microflow DS_Agenda (returns (list Zorg.AfspraakWeergave))
+    (1 call-rest get "http://epd.example.nl/fhir/Appointment" (result Antwoord String))
+    (2 create-list Lijst Zorg.AfspraakWeergave)
+    (3 end "$Lijst")))
+(transform! 'Zorg.DS_Agenda (lambda (r) (with r 'allowedModuleRoles '(Zorg.Zorgverlener))))
+(create-microflow! 'Zorg
+ '(microflow DS_AgendaLetterlijk (returns (list Zorg.AfspraakWeergave))
+    (1 call-rest get "https://epd.example.nl/fhir/Appointment" (result Antwoord String))
+    (2 create-list Lijst Zorg.AfspraakWeergave)
+    (3 call NEN7513InzageLog.Log_Inzage (IdentificatorType "'Agenda'") (Identificator "'vandaag'"))
+    (4 end "$Lijst")))
+(transform! 'Zorg.DS_AgendaLetterlijk (lambda (r) (with r 'allowedModuleRoles '(Zorg.Zorgverlener))))
 (save!)

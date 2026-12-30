@@ -53,6 +53,8 @@ rto|Hoe lang mag de app maximaal uit de lucht zijn (RTO)?|1h=1 uur;4h=4 uur;24h=
 rpo|Hoeveel gegevensverlies is maximaal acceptabel (RPO)?|15m=15 minuten;1h=1 uur;24h=24 uur (Mendix Cloud: nachtelijke back-up)
 field_encryption|Welke persoonsgegevens versleutelt de app zelf, per veld (Encryption-module, AES)? Bescherming als een databasedump of back-up op straat belandt; zoeken op een volledig BSN blijft werken (blinde index), zoeken op een deel van een BSN niet.|bsn+health+contact=BSN, geboortedatum, adres- en contactgegevens en vrije tekst van dossierinhoud (aanbevolen);bsn+health=Alleen BSN en vrije tekst van dossierinhoud (geboortedatum en adres leesbaar in een dump);none-with-reason=Geen veldversleuteling, met verwijzing naar de risicoanalyse (wordt een uitzondering die een mens goedkeurt)
 name_search|Hoe bewaart de app de naam van de patiënt?|plain=Leesbaar: zoeken op een deel van de naam werkt, maar een dump toont naam + versleuteld BSN (naam blijft herleidbaar);exact-hash=Versleuteld, met een blinde index op de genormaliseerde achternaam: alleen exact zoeken op achternaam (geen deel-zoeken, geen sorteren op naam)
+feedback_widget|De lege Mendix-app bevat FeedbackModule: gebruikers sturen feedback met een schermafdruk naar de Mendix Portal. Wat doet de app ermee?|remove=Verwijderen: een schermafdruk kan patiëntgegevens buiten de organisatie brengen (aanbevolen; NEN042 waarschuwt tot de module weg is);keep-with-reason=Houden, met reden (bijv. alleen in de testomgeving); de widget mag nooit op een pagina met patiëntgegevens staan
+app_ai|Gebruikt de app zelf AI (GenAI, Agent Commons, chat)?|none=Nee;mendix-genai-eu=Ja, via Mendix GenAI-resources in de EU (skill ai-in-app: besluiten van de privacy officer vooraf);other-with-reason=Ja, een ander model of andere regio, met reden en contract (skill ai-in-app)
 app_language|In welke taal werkt de app (standaardtaal, datums, systeemteksten, inlogpagina)?|nl_NL=Nederlands (dd-MM-yyyy en Nederlandse systeemteksten; aanbevolen voor de Nederlandse zorg);en_GB=Engels, Brits (dd/MM/yyyy);en_US=Engels, Amerikaans (MM/dd/yyyy)'
 
 # One --set per line, so a value with spaces stays whole (v0.3.5: "P. de Wit" was stored as "P.").
@@ -93,8 +95,17 @@ if [ -z "$IDENTITY" ] && [ -t 0 ]; then
     case "$IDENTITY" in [A-Za-z]*.[A-Za-z]*) printf '%s' "$IDENTITY" | grep -Eq '^[A-Za-z][A-Za-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*$' && break;; esac
     echo "  Geef een gekwalificeerde naam, bijv. Zorg.Patient"; done
 fi
-[ -n "$IDENTITY" ] || { echo "missing choice identity_entity (pass --set identity_entity=<Module.Entity>, e.g. Zorg.Patient)" >&2; exit 2; }
-printf '%s' "$IDENTITY" | grep -Eq '^[A-Za-z][A-Za-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*$' || { echo "invalid value identity_entity=$IDENTITY (expected Module.Entity)" >&2; exit 2; }
+[ -n "$IDENTITY" ] || { echo "missing choice identity_entity (pass --set identity_entity=<Module.Entity>, e.g. Zorg.Patient, or none)" >&2; exit 2; }
+# identity_entity=none (v0.3.8, feedback balie-app): the app stores no patient data, the source system (EPD) leads. A
+# person gives the reason; NEN013 then fails on every persistent [NEN7513] entity until the choice is changed by PR.
+ID_REASON=""
+case "$IDENTITY" in none|None|NONE) IDENTITY=none
+  ID_REASON="$(value_of identity_reason)"
+  if [ -z "$ID_REASON" ] && [ -t 0 ]; then printf '
+Waarom slaat de app geen patiëntgegevens op, en welk systeem is de bron (bijv. "EPD is leidend, alleen live gelezen")? '; read -r ID_REASON; fi
+  [ -n "$ID_REASON" ] || { echo "identity_entity=none needs a reason: --set identity_reason=\"<why, and which system is the source>\"" >&2; exit 2; } ;;
+  *) printf '%s' "$IDENTITY" | grep -Eq '^[A-Za-z][A-Za-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*$' || { echo "invalid value identity_entity=$IDENTITY (expected Module.Entity or none)" >&2; exit 2; } ;;
+esac
 # Optional: dossier content entities a person classifies now (comma-separated Module.Entity), so the agent need not
 # park NEN013 for them. Not given: they are classified later via docs/open-besluiten.md.
 CONTENT="$(value_of dossier_content | tr ',' ' ')"
@@ -105,6 +116,7 @@ fi
 for c in $CONTENT; do
   printf '%s' "$c" | grep -Eq '^[A-Za-z][A-Za-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*$' || { echo "invalid value dossier_content: $c (expected Module.Entity)" >&2; exit 2; }
   [ "$c" != "$IDENTITY" ] || { echo "invalid value dossier_content: $c is the identity entity" >&2; exit 2; }
+  [ "$IDENTITY" != none ] || { echo "invalid value dossier_content: $c, while identity_entity=none says no patient data is stored" >&2; exit 2; }
 done
 ROWS=""; ENV=""; FE_REASON=""
 while IFS= read -r line <&3; do
@@ -138,8 +150,26 @@ if [ "$(get mfa)" = none-with-reason ]; then
 "; ENV="${ENV}mfa_reason=$(printf '%s' "$MFA_REASON" | tr -d '\n')
 "
 fi
+# feedback_widget=keep-with-reason and app_ai=other-with-reason need a reason a person signs in keuzes.md (v0.3.8).
+for rk in feedback_widget:keep-with-reason:feedback_reason:"Waarom blijft FeedbackModule in de app (bijv. alleen testomgeving)?" app_ai:other-with-reason:app_ai_reason:"Welk model, welke regio en welk contract, en waarom niet Mendix GenAI in de EU?"; do
+  k=${rk%%:*}; rest=${rk#*:}; v=${rest%%:*}; rest=${rest#*:}; rkey=${rest%%:*}; q=${rest#*:}; q=${q#\"}; q=${q%\"}
+  if [ "$(get "$k")" = "$v" ]; then
+    R="$(value_of "$rkey")"
+    if [ -z "$R" ] && [ -t 0 ]; then printf '\n%s ' "$q"; read -r R; fi
+    [ -n "$R" ] || { echo "missing choice $rkey (required with $k=$v)" >&2; exit 2; }
+    ROWS="$ROWS| Onderbouwing: $k=$v | \`$R\` | Vastgelegd door een mens bij setup | $WHO | $TODAY |
+"; ENV="${ENV}$rkey=$(printf '%s' "$R" | tr -d '\n')
+"
+  fi
+done
+if [ "$IDENTITY" = none ]; then
+ROWS="$ROWS| Welke entiteit is de patiënt-identiteitsentiteit (alleen naam, BSN, geboortedatum)? | \`none\`: de app slaat geen patiëntgegevens op. Reden: $ID_REASON | Elke persistente [NEN7513]-entiteit faalt NEN013 tot een mens deze keuze herziet; live gelezen gegevens worden gelogd (NEN041). In checks/dossier-entities.txt | $WHO | $TODAY |
+"
+else
 ROWS="$ROWS| Welke entiteit is de patiënt-identiteitsentiteit (alleen naam, BSN, geboortedatum)? | \`$IDENTITY\` | Mag gelezen worden onder een XPath op de behandelrelatie; dossierinhoud niet (NEN033). In checks/dossier-entities.txt | $WHO | $TODAY |
-"; ENV="${ENV}identity_entity=$IDENTITY
+"
+fi
+ROWS="$ROWS"; ENV="${ENV}identity_entity=$IDENTITY
 "
 if [ -n "$CONTENT" ]; then ROWS="$ROWS| Welke entiteiten zijn dossierinhoud (al geclassificeerd bij setup)? | \`$(echo $CONTENT | tr ' ' ',')\` | Geen leesrecht voor gebruikersrollen; tonen via kopieën uit een [DOSSIER-VIEW]-microflow (NEN033). In checks/dossier-entities.txt | $WHO | $TODAY |
 "; ENV="${ENV}dossier_content=$(echo $CONTENT | tr ' ' ',')
@@ -205,7 +235,11 @@ esac
 DE="$PROJECT/checks/dossier-entities.txt"
 if [ $DRY -eq 1 ]; then :
 elif [ ! -e "$DE" ]; then
+  if [ "$IDENTITY" = none ]; then
+    printf '# Dossier entities ([NEN7513] in the model); change only by PR (docs/CONTRACTS.md).\n# No patient data stored, chosen at setup on %s by %s: %s\n# Every persistent [NEN7513] entity fails NEN013 while this line stands.\nnone identity\n' "$TODAY" "$WHO" "$ID_REASON" > "$DE"
+  else
   printf '# Dossier entities ([NEN7513] in the model); change only by PR (docs/CONTRACTS.md).\n# Identity entity chosen at setup on %s by %s:\n%s identity\n' "$TODAY" "$WHO" "$IDENTITY" > "$DE"
+  fi
   echo "  written  checks/dossier-entities.txt ($IDENTITY identity)"
 elif grep -Eq '^[^#[:space:]]+[[:space:]]+identity' "$DE"; then
   grep -Eq "^$IDENTITY[[:space:]]+identity" "$DE" || echo "  note     checks/dossier-entities.txt already names another identity entity; kept (change it by PR)"
@@ -330,6 +364,10 @@ echo "Done. Next steps:"
 echo "  -  Read keuzes.md and commit it with the harness files (one pull request, two reviewers)."
 [ "$(get ai_tool)" = claude-code ] && echo "  -  Claude Code: add the user settings from $HARNESS/docs/claude-code-user-settings.md to ~/.claude/settings.json (auto mode rules and sandbox live there, not in the repo)."
 echo "  -  Bootstrap: record the baseline now, before the first AI change: mkdir -p docs/bootstrap && checks/check.sh --json docs/bootstrap/baseline.json"
-echo "     and commit it with the harness. A blank app is red (e.g. $IDENTITY does not exist yet): until the first green full check the agent"
+echo "     and commit it with the harness. A blank app is red (e.g. the security level): until the first green full check the agent"
 echo "     only builds what docs/intent.md and docs/spec.md ask for and closes baseline findings (README, Bootstrap). Nothing merges or releases red; NEN013 stays blocking."
+if [ "$IDENTITY" = none ]; then
+echo "  -  identity_entity=none: the app stores no patient data. Mark non-persistent entities that carry it with [NEN7513]; every flow that fills them from the source system logs the access (NEN041). A persistent [NEN7513] entity fails NEN013 until a person changes this choice by PR."
+else
 echo "  -  Mark entities with patient data with [NEN7513] in their documentation; the checks key on it. $IDENTITY also gets [PATIENT-IDENTITY]."
+fi
