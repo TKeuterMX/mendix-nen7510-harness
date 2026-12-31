@@ -12,6 +12,8 @@
 // 3. by-id         per test user: retrieve_by_ids over the id range of each entity (ids share their high 16 bits)
 //                   seen on any page: strict mode does not stop reads by id, so this is what a console attacker reads.
 // 4. login-page     /login.html: the html lang attribute and English default texts that are still there (NEN040).
+// 5. doc-paths      /rest-doc/, /api-doc/, /odata-doc/, /ws-doc/ without a session (closed outside local).
+// Also: every object the pages sent to the browser, per type (compare the patients with the log).
 // Every login ends with a real logout. Exit 0 when the probes ran (findings are for the tester to judge), 2 when they
 // could not run (no app from --serve, no Playwright).
 'use strict';
@@ -103,6 +105,13 @@ function objectsIn(text) {
     const adm = await xasLogin(anon, opt.admin, '1').catch(e => 'error ' + e.message);
     out.admin_default = { user: opt.admin, status: adm, signed_in: adm === 200 };
     if (adm === 200) await anon.evaluate(async () => { await fetch('/xas/', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ action: 'logout', params: {} }) }); }).catch(() => {});
+    // 5. documentation paths open without a session (balie-app: /rest-doc/ and /api-doc/ answered 200 and named the
+    // services). Fine locally; closed outside local (skill integrations, release checklist).
+    out.doc_paths = {};
+    for (const d of ['/rest-doc/', '/api-doc/', '/odata-doc/', '/ws-doc/']) {
+      const r = await fetch(base + d, { redirect: 'manual' }).catch(() => null);
+      out.doc_paths[d] = r ? r.status : 'no answer';
+    }
     // 4. login page language
     const html = await (await fetch(base + '/login.html')).text().catch(() => '');
     const english = ['Sign in', 'Username', 'Password', 'Log in', 'Remember me'].filter(t => new RegExp('>\\s*' + t + '\\s*<|placeholder="' + t + '"|value="' + t + '"', 'i').test(html));
@@ -178,6 +187,8 @@ function objectsIn(text) {
   }
   console.log('Read it against the seed: a user without a treatment relationship that reads patients by id, or any role that reads');
   console.log('dossier content by id without an inzage event, is a FAIL (NEN033, NEN 7513). "no ids seen": open --page paths that show them.');
+  const open = Object.entries(out.doc_paths || {}).filter(([, st]) => st === 200).map(([d]) => d);
+  console.log(`doc-paths open without login: ${open.join(', ') || 'none'}${open.length ? ' (local only; must be closed in every other environment: skill integrations)' : ''}`);
   console.log('objects sent to the browser per user (type: count), shown or not; patients here that the log does not name are a FAIL:');
   for (const u of run.users) { const t = out.sent[u.name]; if (t) console.log(u.name.padEnd(w) + '  ' + (Object.entries(t).map(([k, n]) => k + ': ' + n).join(', ') || 'none')); }
   console.log(`full result: ${path.relative(root, opt.out)}`);

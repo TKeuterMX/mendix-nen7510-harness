@@ -165,6 +165,8 @@
 (define g2 (add-pluggable-widget! (placeholder 'Zorg.Patient_Grid2 'Main) data-grid-id 'patientGrid2))
 (set-widget-value! g2 "datasource" (database-source 'Zorg.Patient))
 (add-grid-column! g2 'Zorg.Patient.Naam)
+;; NEN045 (v0.3.9): virtual scrolling without the number of rows (the list views above keep the default page size 10).
+(set-widget-value! g2 "pagination" "virtualScrolling")
 (create-microflow! 'Zorg
   '(nanoflow ACT_Patient_ExportExcel
      (1 javascript-action DataWidgets.Export_To_Excel (datagridName "'patientGrid2'") (fileName "'patienten'")
@@ -320,6 +322,8 @@
 (allow! 'Zorg.ACT_Client_Zoek 'Zorg.Beheerder)
 (create-microflow! 'NEN7513InzageLog
   '(microflow Log_Inzage (parameter IdentificatorType String) (parameter Identificator String) (1 end)))
+(create-microflow! 'NEN7513InzageLog '(microflow Log_Opdracht (parameter Omschrijving String) (1 end)))
+(create-microflow! 'NEN7513InzageLog '(microflow Log_Uitkomst (parameter Uitkomst String) (1 end)))
 (create-microflow! 'Zorg
   '(microflow SUB_Patient_LogBsn
      (parameter Patient Zorg.Patient)
@@ -397,4 +401,47 @@
     (3 call NEN7513InzageLog.Log_Inzage (IdentificatorType "'Agenda'") (Identificator "'vandaag'"))
     (4 end "$Lijst")))
 (transform! 'Zorg.DS_AgendaLetterlijk (lambda (r) (with r 'allowedModuleRoles '(Zorg.Zorgverlener))))
+;; NEN043 (v0.3.9, feedback balie-app): changes in the EPD without the opdracht logged before the call (POST; a consumed
+;; REST operation with PUT) or without the outcome after it (DELETE).
+(create-microflow! 'Zorg
+ '(microflow ACT_Afspraak_Boek (parameter Afspraak Zorg.Afspraak)
+    (1 call-rest post "https://epd.example.nl/fhir/Appointment" (result Antwoord String))
+    (2 call NEN7513InzageLog.Log_Uitkomst (Uitkomst "'Uitgevoerd'"))
+    (3 end)))
+(create-microflow! 'Zorg
+ '(microflow ACT_Afspraak_Annuleer (parameter Afspraak Zorg.Afspraak)
+    (1 call NEN7513InzageLog.Log_Opdracht (Omschrijving "'afspraak annuleren'"))
+    (2 call-rest delete "https://epd.example.nl/fhir/Appointment" (result Antwoord String))
+    (3 end)))
+(create-consumed-rest-service! 'Zorg
+  '(consumed-rest-service CRS_Epd (base-url "https://epd.example.nl")
+     (operation WijzigAfspraak (method put) (path "/afspraak"))))
+(create-microflow! 'Zorg
+ '(microflow ACT_Afspraak_Wijzig (parameter Afspraak Zorg.Afspraak)
+    (1 send-rest Zorg.CRS_Epd.WijzigAfspraak)
+    (2 end)))
+;; NEN043 path variant: Log_Opdracht on one branch only; the other branch reaches the POST without it.
+(create-microflow! 'Zorg
+ '(microflow ACT_Afspraak_Verzet (parameter Afspraak Zorg.Afspraak)
+    (1 decision "$Afspraak/Reden != empty" (true 2) (false 3))
+    (2 call NEN7513InzageLog.Log_Opdracht (Omschrijving "'afspraak verzetten'") (goto 4))
+    (3 change Afspraak (set Reden "'verzet'"))
+    (4 merge)
+    (5 call-rest post "https://epd.example.nl/fhir/Appointment" (result Antwoord String))
+    (6 call NEN7513InzageLog.Log_Uitkomst (Uitkomst "'Uitgevoerd'"))
+    (7 end)))
+;; NEN044 (v0.3.9, feedback balie-app): popups on a new, uncommitted object with the default close action, opened by a
+;; microflow and by a Create object button.
+(create-page! 'Zorg '(page Afspraak_Nieuw_Popup (layout Atlas_Core.PopupLayout) (title "Nieuwe afspraak")
+  (parameter Afspraak Zorg.Afspraak) (placeholder Main (dynamic-text nieuwTekst "Nieuwe afspraak"))))
+(create-microflow! 'Zorg
+ '(microflow ACT_Afspraak_Nieuw
+    (1 create A Zorg.Afspraak)
+    (2 show-page Zorg.Afspraak_Nieuw_Popup (Afspraak "$A"))
+    (3 end)))
+(create-page! 'Zorg '(page Afspraak_Knop_Popup (layout Atlas_Core.PopupLayout) (title "Afspraak")
+  (parameter Afspraak Zorg.Afspraak) (placeholder Main (dynamic-text knopTekst "Afspraak"))))
+(create-page! 'Zorg '(page Afspraak_Start (layout Atlas_Core.Atlas_Default) (title "Afspraken")
+  (placeholder Main (dynamic-text startTekst "Afspraken"))))
+(add-widget! (placeholder 'Zorg.Afspraak_Start 'Main) (action-button 'nieuwKnop "Nieuw" (create-object-action 'Zorg.Afspraak 'Zorg.Afspraak_Knop_Popup)))
 (save!)

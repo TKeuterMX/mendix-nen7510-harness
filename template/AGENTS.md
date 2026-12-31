@@ -39,6 +39,12 @@ This app processes health data and falls under NEN 7510. The team's choices (AI 
 - Manageable roles of a user role: `(transform! role (lambda (r) (with r 'manageableRoles '(Zorgverlener))))` with plain user role names (the MML5002 message asks for qualified names, but this form is the one that works; `set-properties!` and `set-manageable-roles!` fail). Recipe for an account manager: skill `user-lifecycle`.
 - Page URL: `(transform! 'Zorg.Patient_Zoeken (lambda (r) (with r 'url "patienten")))`; there is no `set-page-url!`.
 - A changed step is replaced with `remove-step!` + `insert-step!` (MML5009), not edited in place.
+- `insert-step!` and `change-step!` take the step numbers that `microflow-view` shows, not the labels you gave in `create-microflow!`; work from the bottom up so earlier numbers do not shift.
+- A Java action parameter of an object type is `(Afdeling (Object Module.Entiteit))`; a microflow parameter is `(parameter Afdeling Module.Entiteit)`.
+- `set-microflow!` resets "Apply entity access" to the default: set it again afterwards and check with `microflow-view`.
+- `set-page!` fails with MML5003 on a page that already holds a Data grid 2: change that widget in place instead.
+- A microflow that calls itself with a new parameter needs an empty version with that parameter first.
+- `create-java-action!` writes a Java file whose action throws; the app still builds, so fill the user code in the same step.
 
 ## New work
 Start from `docs/intent.md` (what and why). Once a person accepts it, write `docs/spec.md` with the `intent-spec` skill. The spec carries the security, privacy and NEN 7513 sections that the acceptance tests are built from.

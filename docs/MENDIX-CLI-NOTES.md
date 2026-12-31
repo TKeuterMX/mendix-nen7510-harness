@@ -69,3 +69,14 @@ Each note names the failure it avoids.
 - A constant of an imported (Marketplace) module is refused outside `(allow-marketplace-writes (transform! ...))`; `tools/acceptance --const` wraps it (throw-away copy only).
 - Encryption module 11.1.3 (installed app): constants `EncryptionKey` (no default), `LegacyEncryptionKey`, `EncryptionPrefix` (`{AES3}`), `LogNode`; microflows `Encrypt`(Plain), `Decrypt`(Encrypted; returns a non-encrypted input unchanged with a warning); Java actions `EncryptString`(value, key, prefix), `DecryptString`(value, key, prefix, legacyKey). Community Commons 11.5.2: `GenerateHMAC_SHA256`(key, valueToEncrypt) -> hex.
 - `before commit` handler: `(add-event-handler! 'Zorg.Patient 'before 'commit 'Zorg.BCo_Patient_Versleutel)`; a `java-action` step: `(java-action CommunityCommons.GenerateHMAC_SHA256 (key "@Zorg.BlindIndexKey") (valueToEncrypt "$Norm") (result Hash))`.
+
+## From the balie-app repair round and NEN043 (2026-12-30/31, CLI 0.9.0-beta)
+- `insert-step!` and `change-step!` take the numbers `microflow-view` shows, not the labels of `create-microflow!`; work bottom-up.
+- Java action object parameter: `(Afdeling (Object Module.Entiteit))`; microflow parameter: `(parameter Afdeling Module.Entiteit)`.
+- `set-microflow!` resets "Apply entity access" to the default.
+- `set-page!` gives MML5003 on a page with an existing Data grid 2.
+- A self-calling microflow with a new parameter needs an empty version with that parameter first.
+- `create-java-action!` writes an action that throws; the app builds anyway, so fill the user code in the same step.
+- The HTTP method of a Call REST is `httpConfiguration -> newHttpMethod` (default Post), not `httpMethod`; a consumed REST operation's method is `Rest$RestOperation method -> httpMethod`.
+- Data grid 2 settings read with `(widget-value w key)` -> `primitiveValue` (`pagination`, `showNumberOfRows`, `pageSize`); a popup page's close action is `popupOnCloseAction` (default `Pages$CancelChangesClientAction`).
+

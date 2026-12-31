@@ -36,6 +36,33 @@
 (define nen039-event 'NEN7513InzageLog.InzageEvent)
 (define nen039-retention-marker "[LOG-RETENTION]")
 (define nen039-checkpoint-marker "[LOG-CHAIN-CHECKPOINT]")
+(define nen039-head-marker "[LOG-CHAIN-HEAD]")
+;; (j) v0.4.0, warning: the end of the chain is not watched. Deleting the newest events with their seals leaves a chain
+;; that verifies (balie-app, v0.3.8). Expected: a persistent [LOG-CHAIN-HEAD] entity (Volgnummer, Hash, Zegel) that no
+;; user role creates, changes or deletes and that a [LOG-CHAIN-VERIFY] flow (or callee, 2 levels) reads.
+(define (nen039-head-findings held table verifiers)
+  (let ((heads (nen-filter (lambda (e) (and (nen-has? (property e 'documentation "") nen039-head-marker) (nen-persistent? e)))
+                           (nen-app-entities))))
+    (if (null? heads)
+        (list (nen-finding "NEN039" 'warning (nen-str nen039-event)
+                           "the end of the log chain is not watched: no [LOG-CHAIN-HEAD] entity (signed last Volgnummer and Hash) that the verification compares; deleting the newest events with their seals goes unnoticed (skill inzage-logging, step 4b)"
+                           "8.15/NEN 7513"))
+        (nen-append-map
+         (lambda (e)
+           (let* ((w (nen039-writers e held))
+                  (reasons (append
+                            (if (nen039-attr? e "Volgnummer" '(LongAttributeType IntegerAttributeType)) '() '("no Integer/Long Volgnummer"))
+                            (if (nen039-attr? e "Hash" '(StringAttributeType)) '() '("no String Hash"))
+                            (if (nen039-attr? e "Zegel" '(StringAttributeType)) '() '("no String Zegel (HMAC over the head)"))
+                            (if (pair? w) (list (string-append (nen-roles-str (nen-append-map (lambda (r) (property r 'moduleRoles '())) w))
+                                                               " may create, change or delete the head")) '())
+                            (if (pair? (nen-filter (lambda (v) (nen039-retrieves-deep? v (qualified-name e) table 2)) verifiers)) '()
+                                '("no [LOG-CHAIN-VERIFY] flow reads it")))))
+             (if (null? reasons) '()
+                 (list (nen-finding "NEN039" 'warning (qualified-name e)
+                                    (string-append "log chain head incomplete: " (string-join reasons "; ") " (skill inzage-logging, step 4b)")
+                                    "8.15/NEN 7513")))))
+         heads))))
 (define (nen039-writers e held)
   (nen-filter (lambda (rule) (and (pair? (nen-filter (lambda (r) (memq r held)) (property rule 'moduleRoles '())))
                                   (or (property rule 'allowCreate #f) (property rule 'allowDelete #f) (nen-rule-writes? rule))))
@@ -167,4 +194,5 @@
                                         (string-append "log hash chain incomplete: " (string-join reasons "; ") " (skill inzage-logging)")
                                         "8.15/NEN 7513")))))
              chains))
-        (if (null? chains) '() (nen039-retention-findings chains held table flows verifiers))))))
+        (if (null? chains) '() (nen039-retention-findings chains held table flows verifiers))
+        (if (null? chains) '() (nen039-head-findings held table verifiers))))))

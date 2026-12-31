@@ -187,3 +187,25 @@ Commons app whether tools run with the user's or system rights; example acceptan
   per type. `tools/acceptance --const Name=@env:VAR | @file:path` keeps secrets off the command line.
 - `bin/setup --force` refuses a dirty working tree (`--allow-dirty` overrides), asks for confirmation on a terminal,
   and never writes the person-owned `checks/dossier-entities.txt` on an upgrade (it prints a proposal).
+
+## Done in v0.4.0 (balie-app points 13, 15, 16, 20, 21, 23-25, 27)
+- NEN043 (new, error): a flow with patient data that changes another system logs `Log_Opdracht` on every path before
+  the call and `Log_Uitkomst` after it or in its error handler (path check over sequence, error-handler and loop flows).
+- NEN044 (new, warning): popup on a new uncommitted object with the default close action (Escape drops the row).
+- NEN045 (new, warning): list view on the default page size of 10; Data grid 2 with virtual scrolling and no row count.
+  NEN044/045 skip the NEN7513InzageLog module (its pages are tested in its own repository).
+- NEN039 (j), warning: no `[LOG-CHAIN-HEAD]` (signed last state) read by the verification; skill `inzage-logging` 4b
+  (never move the head when the check fails; re-check when retention ran during the check), anchor compared in the
+  verification, retention repeats batches until nothing old is left (with a time budget and an alert).
+- Skill `integrations` and the release checklist: `/rest-doc/`, `/api-doc/`, `/odata-doc/`, `/ws-doc/` closed outside
+  local; `tools/probe` reports which answer without a login.
+- `tools/verify-env up|down|status` (new): mock EPD, fault proxy and other helpers from `tests/verify/helpers.json` on
+  free ports; `tools/acceptance --serve` takes their constants. `tools/acceptance --kill`: SIGKILL that keeps the
+  database files for `--scan-db` (the "opdracht" event must survive a crash).
+- Tester: busy session ended, page open across midnight, cut-off chain end, lost EPD answer logs `Onbekend`, crash test.
+- CLI forms in AGENTS.md and `docs/MENDIX-CLI-NOTES.md` (step numbers vs labels, Java object parameters, `set-microflow!`
+  resets entity access, `set-page!` MML5003 with Data grid 2, `create-java-action!` throws until filled,
+  `newHttpMethod`).
+Open: a rule for AI tool microflows (after checking a real Agent Commons app); example acceptance test for a desk role;
+an NEN043 fixture with `Log_Uitkomst` in an error handler; NEN7513InzageLog: hash the identifier inside the module.
+

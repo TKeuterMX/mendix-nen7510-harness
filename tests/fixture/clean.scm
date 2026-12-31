@@ -42,6 +42,8 @@
 (create-module! 'NEN7513InzageLog)
 (create-microflow! 'NEN7513InzageLog
   '(microflow Log_Inzage (parameter IdentificatorType String) (parameter Identificator String) (1 end)))
+(create-microflow! 'NEN7513InzageLog '(microflow Log_Opdracht (parameter Omschrijving String) (1 end)))
+(create-microflow! 'NEN7513InzageLog '(microflow Log_Uitkomst (parameter Uitkomst String) (1 end)))
 (create-microflow! 'Zorg
   '(microflow BCo_Patient_Versleutel
      (parameter Patient Zorg.Patient)
@@ -81,7 +83,7 @@
 (create-page! 'Zorg
   '(page Patient_Overview (layout Atlas_Core.Atlas_Default) (title "Patienten")
      (placeholder Main
-       (list-view patientListMf (microflow-source Zorg.DS_Patient_List)
+       (list-view patientListMf (microflow-source Zorg.DS_Patient_List) (page-size 25)
          (dynamic-text patientNaamMf "{1}" Zorg.Patient.Naam)))))
 (allow! 'Zorg.Patient_Overview 'Zorg.Zorgverlener)
 ;; Dossier view (NEN033 pattern): DS_Notitie_Patient re-reads the patient WITH entity access (treatment relation),
@@ -120,14 +122,14 @@
 (create-page! 'Zorg
   '(page Patient_Dossier (layout Atlas_Core.Atlas_Default) (parameter Patient Zorg.Patient) (title "Dossier")
      (placeholder Main
-       (list-view notitieList (microflow-source Zorg.DS_Notitie_Patient (Patient (page-parameter Patient)))
+       (list-view notitieList (microflow-source Zorg.DS_Notitie_Patient (Patient (page-parameter Patient))) (page-size 25)
          (dynamic-text notitieTekst "{1}" Zorg.NotitieWeergave.Tekst)))))
 (allow! 'Zorg.Patient_Dossier 'Zorg.Zorgverlener)
 ;; A database data source on an entity that is not dossier data is fine (NEN009 must stay silent).
 (create-page! 'Zorg
   '(page InzageLog_Overview (layout Atlas_Core.Atlas_Default) (title "Inzagelog")
      (placeholder Main
-       (list-view logList (database-source Zorg.InzageLog)
+       (list-view logList (database-source Zorg.InzageLog) (page-size 25)
          (dynamic-text logAantal "{1}" Zorg.InzageLog.Aantal)))))
 (allow! 'Zorg.InzageLog_Overview 'Zorg.Beheerder)
 ;; NEN010 silent: an empty input form. Its data source only creates a new non-persistent [NEN7513] object (the user
@@ -244,7 +246,7 @@
 (create-page! 'Zorg
   '(page Inzage_Overzicht (layout Atlas_Core.Atlas_Default) (title "Inzagelog")
      (placeholder Main
-       (list-view eventList (database-source NEN7513InzageLog.InzageEvent)
+       (list-view eventList (database-source NEN7513InzageLog.InzageEvent) (page-size 25)
          (dynamic-text eventBsn "{1}" NEN7513InzageLog.InzageEvent.IdentificatorWeergave)))))
 (allow! 'Zorg.Inzage_Overzicht 'Zorg.Beheerder)
 ;; NEN038 silent (skill user-lifecycle, sso_by_agent=yes/prepare): SSO settings as constants without a value (set per
@@ -272,12 +274,18 @@
      (1 call CommunityCommons.GenerateHMAC_SHA256 (key "@Zorg.LogChainKey") (valueToEncrypt "toString($Volgnummer) + '|' + $Vorige + '|' + $Canoniek") (result H))
      (2 create Z Zorg.LogZegel (set Zorg.LogZegel.Volgnummer "$Volgnummer") (set Zorg.LogZegel.VorigeHash "$Vorige") (set Zorg.LogZegel.Hash "$H") (commit))
      (3 end)))
+;; NEN039 (v0.4.0): a signed "laatste stand" [LOG-CHAIN-HEAD] that the verify flow reads, so cutting off the newest
+;; events and seals is noticed.
+(add-domain! '(domain Zorg (entities (LogKetenStand (attributes (Volgnummer Long) (Hash String 64) (Aantal Long) (Zegel String 64))))))
+(set-documentation! 'Zorg.LogKetenStand "Ondertekende laatste stand van de hashketen. [LOG-CHAIN-HEAD]")
+(grant! 'Zorg.LogKetenStand 'Zorg.Privacy 'read-only)
 (create-microflow! 'Zorg
   '(microflow SUB_LogKeten_Controleer
      (parameter Canoniek String)
      (1 retrieve Start (from Zorg.LogKetenStart) (sort (Zorg.LogKetenStart.Volgnummer Descending)) (first))
-     (2 call CommunityCommons.GenerateHMAC_SHA256 (key "@Zorg.LogChainKey") (valueToEncrypt "$Canoniek") (result H))
-     (3 end)))
+     (2 retrieve Stand (from Zorg.LogKetenStand) (sort (Zorg.LogKetenStand.Volgnummer Descending)) (first))
+     (3 call CommunityCommons.GenerateHMAC_SHA256 (key "@Zorg.LogChainKey") (valueToEncrypt "$Canoniek") (result H))
+     (4 end)))
 (set-documentation! 'Zorg.SUB_LogKeten_Controleer "Begint bij het laatste retentie-checkpoint, herberekent de hashketen en meldt de eerste breuk of het eerste gat. [LOG-CHAIN-VERIFY]")
 ;; NEN039 retention (v0.3.5): the [LOG-RETENTION] flow deletes seals with their events from the head (sorted on
 ;; Volgnummer) and writes an HMAC-sealed [LOG-CHAIN-CHECKPOINT]; the verify flow above starts at the latest checkpoint.
@@ -364,4 +372,29 @@
     (3 call NEN7513InzageLog.Log_Inzage (IdentificatorType "'Agenda'") (Identificator "'vandaag'"))
     (4 end "$Lijst")))
 (transform! 'Zorg.DS_Agenda (lambda (r) (with r 'allowedModuleRoles '(Zorg.Zorgverlener))))
+;; NEN043 (v0.3.9): a change in the EPD logs the opdracht before the call and the outcome after it.
+(create-microflow! 'Zorg
+ '(microflow ACT_Afspraak_Boek (parameter Afspraak Zorg.Afspraak)
+    (1 call NEN7513InzageLog.Log_Opdracht (Omschrijving "'afspraak boeken'"))
+    (2 call-rest post "{1}/fhir/Appointment" "@Zorg.EpdUrl" (result Antwoord String))
+    (3 call NEN7513InzageLog.Log_Uitkomst (Uitkomst "'Uitgevoerd'"))
+    (4 end)))
+;; NEN044 (v0.3.9): a popup on a new object closes with Close page; a second popup keeps the default close action but
+;; the object is committed before it opens.
+(create-page! 'Zorg '(page Afspraak_Nieuw_Popup (layout Atlas_Core.PopupLayout) (title "Nieuwe afspraak")
+  (parameter Afspraak Zorg.Afspraak) (placeholder Main (dynamic-text nieuwTekst "Nieuwe afspraak"))))
+(transform! 'Zorg.Afspraak_Nieuw_Popup (lambda (r) (with r 'popupOnCloseAction (close-page-action))))
+(create-page! 'Zorg '(page Afspraak_Bewerk_Popup (layout Atlas_Core.PopupLayout) (title "Afspraak")
+  (parameter Afspraak Zorg.Afspraak) (placeholder Main (dynamic-text bewerkTekst "Afspraak"))))
+(create-microflow! 'Zorg
+ '(microflow ACT_Afspraak_Nieuw
+    (1 create A Zorg.Afspraak)
+    (2 show-page Zorg.Afspraak_Nieuw_Popup (Afspraak "$A"))
+    (3 end)))
+(create-microflow! 'Zorg
+ '(microflow ACT_Afspraak_NieuwOpgeslagen
+    (1 create A Zorg.Afspraak)
+    (2 commit A)
+    (3 show-page Zorg.Afspraak_Bewerk_Popup (Afspraak "$A"))
+    (4 end)))
 (save!)

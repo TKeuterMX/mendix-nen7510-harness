@@ -7,6 +7,7 @@
 - [ ] Geen verlopen uitzonderingen (`tools/audit exceptions --expired` is leeg).
 - [ ] Wijzigingen in rollen en toegang bekeken (`role-matrix-diff.md` in het releasebewijs).
 - [ ] SSO/MFA en services met patiëntgegevens zijn **in gebruik genomen**, niet alleen voorbereid: een groene NEN038/NEN035 is voorbereid. Voor productie: export van het IdP-beleid (MFA/voorwaardelijke toegang voor deze app) en akkoord van de ontvanger met een geslaagde uitwisseling, meegegeven met `tools/evidence --commissioned sso-mfa=<bestand> --commissioned exchange=<bestand>`.
+- [ ] Documentatiepaden `/rest-doc/`, `/api-doc/`, `/odata-doc/` en `/ws-doc/` zijn dicht in deze omgeving (toegangsbeperking per pad); gecontroleerd zonder in te loggen.
 - [ ] Beheerderswachtwoord (MxAdmin) per omgeving zelf gezet bij de deploy, niet het modelwachtwoord; vastgelegd per omgeving (wie, wanneer; nooit het wachtwoord zelf).
 - [ ] Datamigraties: terugdraaibaar of hersteltest gedaan.
 - [ ] Terugdraaiplan vastgelegd.

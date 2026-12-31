@@ -228,3 +228,38 @@
                   (nen-filter nen-dossier? (nen-app-entities))))
 (define (nen-clinical-user-role? ur clinical-mrs)
   (pair? (nen-filter (lambda (r) (memq r clinical-mrs)) (property ur 'moduleRoles '()))))
+
+;; Flow graph (NEN043, NEN044): the steps of a microflow or nanoflow and the sequence flows between them (error handler
+;; flows included). References compare with equal?. A loop gets an edge to each first step of its body (a body step
+;; without an incoming flow) and each last body step (no outgoing flow) an edge back to the loop, so a path can enter,
+;; repeat and leave a loop. Graph: a list of (node . successors).
+(define (nen-graph flow)
+  (let* ((flows (descendants flow 'Microflows$SequenceFlow))
+         (edges (map (lambda (f) (cons (property f 'origin #f) (property f 'destination #f))) flows))
+         (has-in? (lambda (n) (let loop ((es edges)) (cond ((null? es) #f) ((equal? (cdar es) n) #t) (else (loop (cdr es)))))))
+         (has-out? (lambda (n) (let loop ((es edges)) (cond ((null? es) #f) ((equal? (caar es) n) #t) (else (loop (cdr es)))))))
+         (loop-edges
+          (nen-append-map
+           (lambda (lp)
+             (let ((body (part (property lp 'objectCollection) 'objects '())))
+               (append (map (lambda (b) (cons lp b)) (nen-filter (lambda (b) (not (has-in? b))) body))
+                       (map (lambda (b) (cons b lp)) (nen-filter (lambda (b) (not (has-out? b))) body)))))
+           (descendants flow 'Microflows$LoopedActivity)))
+         (all (append edges loop-edges)))
+    (lambda (n) (map cdr (nen-filter (lambda (e) (equal? (car e) n)) all)))))
+;; The nodes reachable from the nodes in from (themselves included), never passing through a node for which blocked?
+;; holds (a blocked node is reached but not left).
+(define (nen-reach succ from blocked?)
+  (let loop ((todo from) (seen '()))
+    (cond ((null? todo) seen)
+          ((member (car todo) seen) (loop (cdr todo) seen))
+          ((blocked? (car todo)) (loop (cdr todo) (cons (car todo) seen)))
+          (else (loop (append (succ (car todo)) (cdr todo)) (cons (car todo) seen))))))
+;; The action activities of a flow whose action satisfies keep?, as (activity . action) pairs.
+(define (nen-activities flow keep?)
+  (nen-filter (lambda (p) (and (cdr p) (keep? (cdr p))))
+              (map (lambda (a) (cons a (property a 'action #f))) (descendants flow 'Microflows$ActionActivity))))
+;; Is x of the model type (a qualified type symbol such as Microflows$RestCallAction)? Compares the printed reference.
+(define (nen-type? x type)
+  (let ((s (nen-str x)) (t (string-append "#<ref " (nen-str type))))
+    (if (or (string-contains s (string-append t " ")) (string-contains s (string-append t ">"))) #t #f)))

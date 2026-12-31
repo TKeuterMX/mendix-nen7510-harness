@@ -132,6 +132,14 @@ rm -f "$P/.nen7510-cache/verify-run.json" "$T/serve-test.py"
 expect "acceptance --const @env and @file read the value off the command line" 0 "\[\('M.A', 'uit-env'\), \('M.B', 'uit-bestand'\)\]" -- \
   env XT_SECRET=uit-env python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); open(sys.argv[2], "w").write("uit-bestand\n"); import acceptance as a; print(a.parse_consts(["M.A=@env:XT_SECRET", "M.B=@file:" + sys.argv[2]]))' "$P/tools/lib" "$T/const-file"
 expect "acceptance --const @env of a missing variable exits 2" 2 "bestaat niet" -- "$P/tools/acceptance" --serve --const M.A=@env:XT_DOES_NOT_EXIST
+# tools/verify-env (v0.4.0): helpers from tests/verify/helpers.json on free ports; acceptance takes their constants.
+VE=$T/verify-env; mkdir -p "$VE/tests/verify"
+printf '%s' '{"helpers":[{"name":"epd","command":"python3 -m http.server {port} --bind 127.0.0.1"}],"consts":{"Zorg.EpdUrl":"http://127.0.0.1:{port:epd}"}}' > "$VE/tests/verify/helpers.json"
+expect "verify-env up starts a helper and resolves its constant" 0 "const    Zorg.EpdUrl=http://127.0.0.1:[0-9]+" -- sh -c "cd '$VE' && '$P/tools/verify-env' up"
+expect "acceptance takes the verify-env constant (explicit --const wins)" 0 "\['Zorg.X=2', 'Zorg.EpdUrl=http://127.0.0.1:[0-9]+'\]" -- \
+  python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import acceptance as a; print(a.helper_consts(sys.argv[2], ["Zorg.X=2"]))' "$P/tools/lib" "$VE"
+expect "acceptance --kill without a served app exits 2" 2 "geen app van --serve gevonden" -- "$P/tools/acceptance" --app "$VE" --kill
+expect "verify-env down stops it" 0 "stopped  epd" -- sh -c "cd '$VE' && '$P/tools/verify-env' down"
 expect "acceptance --const sets the constant in the overlay" 0 "transform! 'TestData.TestWachtwoord .*defaultValue \"t-1\"" -- \
   python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import acceptance as a; print(a.overlay_script({}, [], "", a.parse_consts(["TestData.TestWachtwoord=t-1"])))' "$P/tools/lib"
 

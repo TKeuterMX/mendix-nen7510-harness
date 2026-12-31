@@ -26,6 +26,8 @@ tester can give a test password or shorten a time limit without changing the mod
 --const Module.Name=@env:VAR reads the value from environment variable VAR, --const Module.Name=@file:path from the
 first line of a file (relative to the working directory, the project root), so a secret never stands on the command line or in the transcript.
 
+--kill (after --serve) stops the app with SIGKILL, as a crash would, and keeps its database files for --scan-db.
+
 --scan-db VALUE... (after --serve) searches the run's database files (built-in HSQLDB) for plain values, such as the
 seeded BSNs: what a database dump would expose (field encryption, skill field-encryption). Values print masked.
 
@@ -344,6 +346,32 @@ def prepare_and_start(a, mpr, mx, tdir, data, users, passwords, work, logfile):
     return rt
 
 
+def helper_consts(root, consts):
+    """Constants from tools/verify-env (.nen7510-cache/helpers.json), such as the mock EPD's address on its free port.
+    An explicit --const with the same name wins; helpers that no longer run are ignored with a note."""
+    p = os.path.join(root, ".nen7510-cache", "helpers.json")
+    try:
+        with open(p) as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        return consts
+    pids = [h.get("pid") for h in (st.get("helpers") or {}).values()]
+    def alive(pid):
+        try:
+            os.kill(int(pid), 0)
+            return True
+        except (OSError, TypeError, ValueError):
+            return False
+    if not pids or not all(alive(x) for x in pids):
+        log("testhulpen uit tools/verify-env draaien niet (meer); hun constanten zijn niet gebruikt (tools/verify-env up)")
+        return consts
+    given = {c.partition("=")[0] for c in consts}
+    extra = ["%s=%s" % (k, v) for k, v in sorted((st.get("consts") or {}).items()) if k not in given]
+    if extra:
+        log("constanten van tools/verify-env: %s" % ", ".join(e.partition("=")[0] for e in extra))
+    return list(consts) + extra
+
+
 def serve_inputs(a, root, tdir):
     """Fingerprint of everything --serve builds from: model, users, seed, constants, ports. Same fingerprint = the
     running app is still the right one (v0.3.7: bench testers restarted the app 5-12 times per session)."""
@@ -413,6 +441,35 @@ def serve(a, root, state):
     return 0
 
 
+def kill_served(state):
+    """--kill: stop the app of --serve with SIGKILL, as a crash would, and keep its database files: --scan-db then shows
+    what was committed before the crash (skill inzage-logging, step 10: the "opdracht" event committed in its own
+    transaction must be there). --stop removes the files afterwards."""
+    if not os.path.isfile(state):
+        print("acceptance --kill: geen app van --serve gevonden")
+        return 2
+    info = json.load(open(state))
+    pid = int(info["pid"])
+    for target in (lambda: os.killpg(pid, signal.SIGKILL), lambda: os.kill(pid, signal.SIGKILL)):
+        try:
+            target()
+            break
+        except OSError:
+            continue
+    for _ in range(50):
+        try:
+            os.kill(pid, 0)
+            time.sleep(0.1)
+        except OSError:
+            break
+    info["killed"] = nl.now_iso()
+    fd = os.open(state, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        json.dump(info, f, indent=1)
+    print("app hard gestopt met SIGKILL (pid %d); databasebestanden bewaard voor --scan-db; opruimen: tools/acceptance --stop" % pid)
+    return 0
+
+
 def stop_served(state):
     if not os.path.isfile(state):
         print("acceptance --stop: geen app van --serve gevonden")
@@ -439,7 +496,8 @@ def stop_served(state):
                 time.sleep(1)
             raise subprocess.TimeoutExpired("app", t)
     rt.proc = P()
-    rt.stop()
+    if rt.proc.poll() is None:
+        rt.stop()
     os.remove(state)
     shutil.rmtree(info.get("work", ""), ignore_errors=True)
     print("app gestopt (pid %d)" % info["pid"])
@@ -645,6 +703,8 @@ def main(argv=None):
                     "specs, leave it running; details in .nen7510-cache/verify-run.json")
     ap.add_argument("--dir", help="folder with users.json and seed.scm for --serve (default tests/verify)")
     ap.add_argument("--stop", action="store_true", help="stop the app that --serve started")
+    ap.add_argument("--kill", action="store_true", help="SIGKILL the app that --serve started (a crash) and keep its "
+                    "database files for --scan-db; --stop cleans up")
     ap.add_argument("--scan-db", nargs="+", metavar="VALUE", help="search the database files of the app that --serve "
                     "started for these plain values (seeded BSNs); exit 1 when one is found (field encryption, NEN036)")
     ap.add_argument("--const", action="append", default=[], metavar="Module.Name=value",
@@ -669,9 +729,12 @@ def main(argv=None):
     os.environ.setdefault("DENO_NO_UPDATE_CHECK", "1")
     if a.stop:
         return stop_served(state)
+    if a.kill:
+        return kill_served(state)
     if a.scan_db:
         return scan_db(state, a.scan_db)
     if a.serve:
+        a.const = helper_consts(root, a.const)
         return serve(a, root, state)
     tdir = os.path.join(root, "tests", "acceptance")
     out = os.path.abspath(a.out) if a.out else os.path.join(root, "docs", "releases", "_current", "tests.json")

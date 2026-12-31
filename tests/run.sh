@@ -8,7 +8,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/.." && pwd)
 check="$repo/template/checks/check.sh"
 rules="NEN001 NEN002 NEN003 NEN004 NEN005 NEN006 NEN007 NEN008 NEN009 NEN010 NEN011 NEN012 NEN013 NEN014 NEN015 NEN016
- NEN017 NEN018 NEN019 NEN020 NEN021 NEN022 NEN024 NEN026 NEN031 NEN032 NEN033 NEN034 NEN035 NEN036 NEN037 NEN038 NEN039 NEN040 NEN041"
+ NEN017 NEN018 NEN019 NEN020 NEN021 NEN022 NEN024 NEN026 NEN031 NEN032 NEN033 NEN034 NEN035 NEN036 NEN037 NEN038 NEN039 NEN040 NEN041
+ NEN043 NEN044 NEN045"
 fail=0
 now() { python3 -c 'import time; print(time.time())'; }
 secs() { python3 -c "print('%.1fs' % ($2 - $1))"; }
@@ -103,12 +104,21 @@ for pat in "NEN010 .*nanoflow data source" "NEN010 .*fail-open" "NEN010 .*logs n
            "NEN039 error Zorg.SUB_Log_Opschonen: log retention breaks the hash chain: not marked \\[LOG-RETENTION\\]; no retrieve of the seals sorted on Volgnummer.*no \\[LOG-CHAIN-CHECKPOINT\\] record.*no HMAC" \
            "NEN039 error NEN7513InzageLog.InzageEvent: log retention without a \\[LOG-CHAIN-CHECKPOINT\\] entity" \
            "NEN039 error NEN7513InzageLog.OpschonenAan: the module's own log clean-up is switched on" \
+           "NEN039 warning NEN7513InzageLog.InzageEvent: the end of the log chain is not watched: no \\[LOG-CHAIN-HEAD\\]" \
            "NEN037 error Zorg.Medewerker: Zorg.Beheerder may change Zorg.Medewerker_Account through entity access" \
            "NEN034 error Zorg.Inzage_Review: log overview shows the full BSN \\(Zorg.InzageRegel.PatientBSN\\) next to the user" \
            "NEN035 error Zorg.ExportBestand: export file readable by Zorg.Beheerder without an owner XPath" \
            "NEN037 error Zorg.ACT_Medewerker_Koppelen: \\[ROLE-GRANT\\] flow without a self-grant guard" \
            "NEN040 error Settings: the app's default language is en_US, the setup chose app_language=nl_NL" "NEN040 error theme/web/login.html: login page texts are English" \
-           "NEN024 warning Zorg.Behandelrelatie: non-clinical user role Beheerder reads every row"; do
+           "NEN024 warning Zorg.Behandelrelatie: non-clinical user role Beheerder reads every row" \
+           "NEN043 error Zorg.ACT_Afspraak_Boek: changes another system \\(Call REST POST\\) with patient data and calls no Log_Opdracht" \
+           "NEN043 error Zorg.ACT_Afspraak_Annuleer: changes another system \\(Call REST DELETE\\) with patient data and logs no Log_Uitkomst" \
+           "NEN043 error Zorg.ACT_Afspraak_Wijzig: changes another system \\(Zorg.CRS_Epd.WijzigAfspraak \\(PUT\\)\\)" \
+           "NEN043 error Zorg.ACT_Afspraak_Verzet: changes another system \\(Call REST POST\\) with patient data and reaches it on a path without Log_Opdracht" \
+           "NEN044 warning Zorg.Afspraak_Nieuw_Popup: popup opened on a new uncommitted object by Zorg.ACT_Afspraak_Nieuw" \
+           "NEN044 warning Zorg.Afspraak_Knop_Popup: popup opened on a new uncommitted object by a Create object button on Zorg.Afspraak_Start" \
+           "NEN045 warning Zorg.Patient_Overview: list view patientList stays on the default page size of 10" \
+           "NEN045 warning Zorg.Patient_Grid2: Data grid 2 patientGrid2 uses virtual scrolling without the number of rows"; do
   if grep -qE "^$pat" "$out/defects-full.txt"; then row "variant: ${pat%% *} ${pat#* .\*}" PASS ""
   else row "variant: ${pat%% *} ${pat#* .\*}" FAIL "not in defects output"; fi
 done

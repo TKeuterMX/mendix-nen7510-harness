@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# Test helpers (an EPD mock, a fault proxy, ...) for the tester, from one file: tests/verify/helpers.json.
+# tools/verify-env up | down | status. NEN 7510 8.29. Python 3.9+. Bash 3.2 compatible.
+here=$(cd "$(dirname "$0")" && pwd)
+exec python3 -I "$here/lib/verify_env.py" "$@"
