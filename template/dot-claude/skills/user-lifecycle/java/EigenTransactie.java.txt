@@ -1,0 +1,34 @@
+// Template for skills user-lifecycle and inzage-logging: runs one fixed microflow in its OWN database transaction for
+// the same user and returns only when it is committed. Save as javasource/<module>/EigenTransactie.java (package
+// <module>) and call it from a Java action, for example JA_Account_Vastleggen: commit the account change first, then end
+// the sessions, so a session that is ended can never act on the old roles. A failure rolls back only this transaction
+// and is passed on to the caller. Proven in a real app (balie-app, 2026-12-30).
+package mymodule;
+
+import com.mendix.core.Core;
+import com.mendix.systemwideinterfaces.core.IContext;
+import java.util.Map;
+
+public final class EigenTransactie {
+	private EigenTransactie() {
+	}
+
+	public static void voerUit(IContext aanroeper, String microflow, Map<String, Object> parameters) throws Exception {
+		IContext eigen = aanroeper.getSession().createContext().createSudoClone();
+		boolean vastgelegd = false;
+		eigen.startTransaction();
+		try {
+			Core.microflowCall(microflow).withParams(parameters).execute(eigen);
+			eigen.endTransaction();
+			vastgelegd = true;
+		} finally {
+			if (!vastgelegd && eigen.isInTransaction()) {
+				try {
+					eigen.rollbackTransaction();
+				} catch (RuntimeException e) {
+					Core.getLogger("EigenTransactie").error("Rolling back " + microflow + " failed", e);
+				}
+			}
+		}
+	}
+}

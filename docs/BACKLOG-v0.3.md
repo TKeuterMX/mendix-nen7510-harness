@@ -169,3 +169,21 @@ model); give agents their own GRADLE_USER_HOME when several experiments share a 
   as the skill (Taal en formaten added), acceptance tests refer to section 9.
 Open for v0.4: a rule for AI tool microflows (entity access, logging, confirmation) after checking on a real Agent
 Commons app whether tools run with the user's or system rights; example acceptance test for the desk role.
+
+## Done in v0.3.9 (independent test and repair round of the balie-app, 2026-12-30; points 9-20, 26)
+- NEN7513InzageLog 1.1: `Log_Zoekactie` and `Log_Uitwisseling` take the protocol and an explanation (a receptionist is
+  not `Behandelrelatie`; breaking change); `Log_Opdracht` commits an "opdracht" event in its own transaction before a
+  change in another system, `Log_Uitkomst` logs uitgevoerd / geweigerd / onbekend; log pages show the time to the
+  second, a count and Dutch captions, their content is in snippets for the app's own layout, and the review actions
+  no longer open fixed module pages.
+- Skill `inzage-logging`: raw live answers in entities without an access rule, readable copies only for logged rows
+  (29 names went to the browser for one logged hit); step 10 for changes in another system.
+- Skill `user-lifecycle` "Ending sessions": deactivation, role change and a new password end open sessions and login
+  tokens (Java templates `JA_Sessies_Afmelden`, `EigenTransactie`; deleting `System.Session` ends nothing).
+- Tester: open-session check, patients sent to the browser vs logged, never print the environment.
+- Hook `env-guard.sh` refuses `env`, `printenv`, `set`, `export -p`, `declare -p`, `compgen -v`, `/proc/*/environ`
+  (a CI token reached a tester transcript).
+- `tools/probe`: signs in again when a page ended the session (false 401s), reports every object sent to the browser
+  per type. `tools/acceptance --const Name=@env:VAR | @file:path` keeps secrets off the command line.
+- `bin/setup --force` refuses a dirty working tree (`--allow-dirty` overrides), asks for confirmation on a terminal,
+  and never writes the person-owned `checks/dossier-entities.txt` on an upgrade (it prints a proposal).

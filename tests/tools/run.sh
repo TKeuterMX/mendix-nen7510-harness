@@ -129,6 +129,9 @@ rc = a.serve(args, root, st); print("rc", rc); p.kill()
 EOF3
 expect "acceptance --serve reuses a running app with the same inputs" 0 "hergebruikt, niet opnieuw gebouwd" -- python3 -I "$T/serve-test.py" "$P/tools/lib" "$P"
 rm -f "$P/.nen7510-cache/verify-run.json" "$T/serve-test.py"
+expect "acceptance --const @env and @file read the value off the command line" 0 "\[\('M.A', 'uit-env'\), \('M.B', 'uit-bestand'\)\]" -- \
+  env XT_SECRET=uit-env python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); open(sys.argv[2], "w").write("uit-bestand\n"); import acceptance as a; print(a.parse_consts(["M.A=@env:XT_SECRET", "M.B=@file:" + sys.argv[2]]))' "$P/tools/lib" "$T/const-file"
+expect "acceptance --const @env of a missing variable exits 2" 2 "bestaat niet" -- "$P/tools/acceptance" --serve --const M.A=@env:XT_DOES_NOT_EXIST
 expect "acceptance --const sets the constant in the overlay" 0 "transform! 'TestData.TestWachtwoord .*defaultValue \"t-1\"" -- \
   python3 -I -c 'import sys; sys.path.insert(0, sys.argv[1]); import acceptance as a; print(a.overlay_script({}, [], "", a.parse_consts(["TestData.TestWachtwoord=t-1"])))' "$P/tools/lib"
 
@@ -392,6 +395,16 @@ has "setup --force: project-owned docs/spec.md untouched" "$SP/docs/spec.md" "^E
 if cmp -s "$SP/docs/spec.md.new" "$repo/template/docs/spec.md" && cmp -s "$SP/tools/model-sig" "$repo/template/tools/model-sig"
 then row "setup --force: .new holds the harness version; managed file updated" PASS
 else row "setup --force: .new holds the harness version; managed file updated" FAIL; fi
+
+# v0.3.9: an upgrade refuses a dirty git tree and never writes the person-owned dossier-entities.txt
+SG=$T/setup-git; mkdir -p "$SG"; "$repo/bin/setup" "$SG" "${setup_args[@]}" >/dev/null 2>&1
+( cd "$SG" && git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm init )
+printf '# alleen commentaar\n' > "$SG/checks/dossier-entities.txt"; ( cd "$SG" && git -c user.email=t@t -c user.name=t commit -qam leeg )
+echo x >> "$SG/docs/spec.md"
+expect "setup --force refuses a dirty working tree (exit 3)" 3 "refusing to upgrade: .* has uncommitted changes" -- "$repo/bin/setup" "$SG" "${setup_args[@]}" --force
+( cd "$SG" && git checkout -q -- docs/spec.md )
+expect "setup --force proposes, never writes, the identity line" 0 "proposal checks/dossier-entities.txt names no identity entity" -- "$repo/bin/setup" "$SG" "${setup_args[@]}" --force
+if grep -q identity "$SG/checks/dossier-entities.txt"; then row "setup --force leaves dossier-entities.txt unchanged" FAIL; else row "setup --force leaves dossier-entities.txt unchanged" PASS; fi
 
 # Optional: model inventory with the official Mendix CLI on the defect fixture (read-only)
 if command -v mendix >/dev/null 2>&1 && [ -d "$repo/test-app/defects" ]; then

@@ -11,19 +11,21 @@
 #                                                data, allowlists, keuzes.md, .nen7510-choices, CODEOWNERS, the registers):
 #                                                a changed harness version is written next to it as <file>.new
 #   bin/setup <project-dir> --force --dry-run    show what --force would change, write nothing
+#   --allow-dirty                                upgrade even with uncommitted changes (refused by default)
 # Writes keuzes.md (the recorded choices, audit evidence for NEN 7510 8.25), copies the template, and installs
 # the CI and tool adapter that match the choices. Values with spaces are kept whole (--set owner_product="P. de Wit").
 # Bash 3.2 compatible (macOS).
 set -eu
 HARNESS="$(cd "$(dirname "$0")/.." && pwd)"
 PROJECT="${1:?usage: bin/setup <project-dir> [--set key=value ...] [--force]}"; shift
-FORCE=0; DRY=0; SETS=""
+FORCE=0; DRY=0; SETS=""; ALLOW_DIRTY=0
 NL='
 '
 while [ $# -gt 0 ]; do
   case "$1" in
     --force) FORCE=1 ;;
     --dry-run) DRY=1 ;;
+    --allow-dirty) ALLOW_DIRTY=1 ;;
     --set) shift; [ $# -gt 0 ] || { echo "--set needs key=value" >&2; exit 2; }
            case "$1" in *"$NL"*) echo "--set value may not hold a newline: ${1%%=*}" >&2; exit 2;; esac
            SETS="$SETS$1$NL" ;;
@@ -33,6 +35,20 @@ done
 [ -d "$PROJECT" ] || { echo "no such folder: $PROJECT" >&2; exit 2; }
 PROJECT="$(cd "$PROJECT" && pwd)"
 case "$PROJECT" in "$HARNESS"|"$HARNESS"/*) echo "refusing to install into the harness itself: $PROJECT" >&2; exit 2;; esac
+# An upgrade on a dirty working tree ends up half in the builder's next commit (balie-app feedback, v0.3.8): commit or
+# stash first. --allow-dirty overrides, --dry-run never writes.
+if [ $FORCE -eq 1 ] && [ $DRY -eq 0 ] && [ $ALLOW_DIRTY -eq 0 ] && git -C "$PROJECT" rev-parse --git-dir >/dev/null 2>&1; then
+  dirty=$(git -C "$PROJECT" status --porcelain --untracked-files=no 2>/dev/null | head -5)
+  if [ -n "$dirty" ]; then
+    echo "refusing to upgrade: $PROJECT has uncommitted changes (commit or stash them first, or pass --allow-dirty):" >&2
+    echo "$dirty" >&2; exit 3
+  fi
+fi
+if [ $FORCE -eq 1 ] && [ $DRY -eq 0 ] && [ -t 0 ] && [ -t 1 ]; then
+  echo "Upgrade of $PROJECT: managed files are replaced, project-owned files get a <file>.new next to them."
+  echo "See the plan first with: bin/setup $PROJECT --force --dry-run"
+  printf 'Continue? [y/N] '; read -r ok; case "$ok" in y|Y|j|J|yes|ja) ;; *) echo "stopped, nothing written"; exit 0;; esac
+fi
 ls "$PROJECT"/*.mpr >/dev/null 2>&1 || echo "note: no .mpr in $PROJECT yet (create the app with: mendix app create --target-version 11.18 --output-dir $PROJECT)"
 
 # key|question|option=meaning;option=meaning...
@@ -244,11 +260,17 @@ elif [ ! -e "$DE" ]; then
 elif grep -Eq '^[^#[:space:]]+[[:space:]]+identity' "$DE"; then
   grep -Eq "^$IDENTITY[[:space:]]+identity" "$DE" || echo "  note     checks/dossier-entities.txt already names another identity entity; kept (change it by PR)"
   echo "  kept     checks/dossier-entities.txt"
+elif [ $FORCE -eq 1 ]; then
+  # Project-owned and decided by a person: an upgrade never writes it (balie-app feedback, v0.3.8).
+  echo "  proposal checks/dossier-entities.txt names no identity entity; a person adds '$IDENTITY identity' by PR"
 else
   printf '%s identity\n' "$IDENTITY" >> "$DE"; echo "  updated  checks/dossier-entities.txt (+ $IDENTITY identity)"
 fi
 for c in $CONTENT; do
   [ $DRY -eq 1 ] && break
+  if [ $FORCE -eq 1 ] && [ -e "$DE" ] && ! grep -Eq "^$c([[:space:]]|\$)" "$DE"; then
+    echo "  proposal checks/dossier-entities.txt: a person adds '$c' by PR"; continue
+  fi
   if grep -Eq "^$c([[:space:]]|\$)" "$DE"; then echo "  kept     checks/dossier-entities.txt ($c already listed)"
   else printf '# Content entity classified at setup on %s by %s:\n%s\n' "$TODAY" "$WHO" "$c" >> "$DE"; echo "  updated  checks/dossier-entities.txt (+ $c)"; fi
 done

@@ -23,6 +23,8 @@ What it does, in order:
 tester can give a test password or shorten a time limit without changing the model.
 
 --const Module.Name=@random generates a throw-away 32-character value for this run (encryption and blind-index keys).
+--const Module.Name=@env:VAR reads the value from environment variable VAR, --const Module.Name=@file:path from the
+first line of a file (relative to the working directory, the project root), so a secret never stands on the command line or in the transcript.
 
 --scan-db VALUE... (after --serve) searches the run's database files (built-in HSQLDB) for plain values, such as the
 seeded BSNs: what a database dump would expose (field encryption, skill field-encryption). Values print masked.
@@ -152,6 +154,19 @@ def parse_consts(items):
             raise Stop("--const %r: verwacht Module.Naam=waarde" % it)
         if value == "@random":  # a throw-away 32-character key (Encryption.EncryptionKey, blind-index key) for this run
             value = "".join(secrets.choice("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789") for _ in range(32))
+        elif value.startswith("@env:"):  # secrets stay off the command line (balie-app feedback, v0.3.8)
+            var = value[5:]
+            if var not in os.environ:
+                raise Stop("--const %s: omgevingsvariabele %s bestaat niet" % (name, var))
+            value = os.environ[var]
+        elif value.startswith("@file:"):
+            fp = value[6:]
+            fp = fp if os.path.isabs(fp) else os.path.join(os.getcwd(), fp)
+            try:
+                with open(fp, encoding="utf-8") as f:
+                    value = (f.readline() or "").rstrip("\r\n")
+            except OSError:
+                raise Stop("--const %s: bestand %s niet leesbaar" % (name, value[6:]))
         out.append((name, value))
     return out
 
@@ -634,7 +649,8 @@ def main(argv=None):
                     "started for these plain values (seeded BSNs); exit 1 when one is found (field encryption, NEN036)")
     ap.add_argument("--const", action="append", default=[], metavar="Module.Name=value",
                     help="set a constant in the throw-away copy (repeatable), e.g. --const TestData.TestWachtwoord=x; "
-                         "also passed to the runtime as MX_Module_Name. Test values only, never a real secret")
+                         "also passed to the runtime as MX_Module_Name. Test values only, never a real secret; "
+                         "@random, @env:VAR or @file:path keep a value off the command line")
     a = ap.parse_args(argv)
     try:
         parse_consts(a.const)

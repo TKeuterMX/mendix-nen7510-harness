@@ -1,0 +1,50 @@
+// Template for skill user-lifecycle (NEN 7510 5.18, 8.5). Create the Java action with the official CLI first
+// (Boolean return, String parameter Gebruikersnaam), then paste the body below between BEGIN USER CODE and END USER CODE
+// in the same step: create-java-action! writes an action that throws until it is filled. Imports: com.mendix.core.Core,
+// com.mendix.systemwideinterfaces.core.{IContext, IMendixObject, ISession}, java.util.{ArrayList, List}.
+// Proven in a real app (balie-app, 2026-12-30): deleting System.Session rows ends nothing (the runtime keeps the
+// session in memory); a login token (shouldgeneratetoken) opens a new session after a password reset; Core.logout
+// silently refuses a session that is still running a request, so check again and retry.
+
+		// BEGIN USER CODE
+		if (this.Gebruikersnaam == null || this.Gebruikersnaam.isEmpty()) {
+			return false;
+		}
+		// 1. Login tokens first: with one the runtime opens a new session without a password.
+		IContext eigen = Core.createSystemContext();
+		boolean vastgelegd = false;
+		eigen.startTransaction();
+		try {
+			List<IMendixObject> tokens = Core.createXPathQuery("//System.TokenInformation[System.TokenInformation_User/System.User/Name = $Naam]")
+				.setVariable("Naam", this.Gebruikersnaam).execute(eigen);
+			Core.delete(eigen, tokens);
+			eigen.endTransaction();
+			vastgelegd = true;
+		} finally {
+			if (!vastgelegd && eigen.isInTransaction()) {
+				eigen.rollbackTransaction();
+			}
+		}
+		// 2. Every live session of the user, retried for up to ten seconds: true only when a new round finds none.
+		long tot = System.currentTimeMillis() + 10_000;
+		while (true) {
+			boolean open = false;
+			for (ISession sessie : new ArrayList<ISession>(Core.getActiveSessions())) {
+				if (this.Gebruikersnaam.equals(sessie.getUserName())) {
+					open = true;
+					try {
+						Core.logout(sessie);
+					} catch (RuntimeException e) {
+						Core.getLogger("UserLifecycle").warn("Ending a session failed", e);
+					}
+				}
+			}
+			if (!open) {
+				return true;
+			}
+			if (System.currentTimeMillis() > tot) {
+				return false;
+			}
+			Thread.sleep(250);
+		}
+		// END USER CODE

@@ -13,11 +13,11 @@ As much as possible is taken off your hands. Where there is a real choice, you m
 
 **What the BSN guard does and does not do.** The guard blocks real-looking BSNs in prompts, commands and files. It is one specific safeguard. It does not prove that no patient data reaches the AI: names, diagnoses, letters, screenshots, logs and support tickets carry no BSN. Those are handled first by synthetic test data, by keeping the agent away from production environments, and by a controlled AI processing contract (`model_access`, `beleid/leveranciersregister.md`).
 
-**Status:** work in progress (December 2026).
+**Status:** a starting point for teams, open for use and feedback (January 2027). In our own tests an agent with the harness left far fewer security defects than the same agent without it, and it took more time and tokens: the separate tester runs the app and probes it as each role. It does not replace review and testing by people, and it keeps improving with what teams report (GitHub issues).
 - **Tooling:** only the official, platform-supported Mendix CLI (`mendix`, 0.9.0-beta). Apps on Mendix 11.12 and later.
 - **Test status:**
   - 37 model rules (NEN001–NEN042), with one fixture app per defect class: 136 check tests (`tests/run.sh`).
-  - 115 tool tests incl. setup (`tests/tools/run.sh`), 61 hook tests (`tests/hooks/run.sh`), a real end-to-end acceptance run (6 example specs), an end-to-end probe test (`tests/acceptance-runner/probe.sh`) and vulnerability/secret-scan tests.
+  - 127 tool tests incl. setup (`tests/tools/run.sh`), 75 hook tests (`tests/hooks/run.sh`), a real end-to-end acceptance run (6 example specs), an end-to-end probe test (`tests/acceptance-runner/probe.sh`) and vulnerability/secret-scan tests.
   - All green: `tests/all.sh`.
 
 ---
@@ -55,7 +55,7 @@ As much as possible is taken off your hands. Where there is a real choice, you m
 | Layer | What | Where (in your app project) |
 |---|---|---|
 | **Instructions** | Short rules for the agent, each with its reason and control number. Ten skills with building patterns: access model on the treatment relationship, NEN 7513 inzage logging, field encryption (backup on the street), break-the-glass, synthetic test data, integrations (NEN 7512), intent → spec, verify, continuity, user lifecycle. A separate `tester` agent that runs the app and tests the builder's work from the spec. | `AGENTS.md`, `CLAUDE.md`, `.claude/skills/`, `.claude/agents/tester.md` |
-| **Enforcement** (Claude Code only) | Deny rules and hooks: no secrets, no real BSNs in prompts, commands or files, no force-push, no push to main, no merge, no edits to checks, CI, tools, acceptance tests or recorded choices. A Stop hook sends the agent back while checks fail (only NEN013 classification and exceptions may wait for a person in `docs/open-besluiten.md`) and while no current tester report exists. | `.claude/settings.json`, `.claude/hooks/` |
+| **Enforcement** (Claude Code only) | Deny rules and hooks: no secrets, no real BSNs in prompts, commands or files, no dump of the whole environment into the transcript (`env`, `printenv`, `set`), no force-push, no push to main, no merge, no edits to checks, CI, tools, acceptance tests or recorded choices. A Stop hook sends the agent back while checks fail (only NEN013 classification and exceptions may wait for a person in `docs/open-besluiten.md`) and while no current tester report exists. | `.claude/settings.json`, `.claude/hooks/` |
 | **Checks** | One command, about 6 seconds on a small app. It runs `mendix app check` with security recommendations, 34 NEN rules on the Mendix model, a BSN scan and a secret scan, and writes text, JSON and SARIF. | `checks/check.sh` |
 | **CI and review** | The checks run from the *pinned harness version*, so a PR cannot weaken them once branch protection requires the job (you set that up). A fresh agent reviews first, against risk tiers. CODEOWNERS covers the critical paths, and AI-written commits must carry an `Assisted-by` trailer. | `.github/` (or GitLab / Azure DevOps), `REVIEW.md`, `CODEOWNERS` |
 | **Evidence** | Recorded choices and owners. A generated development dossier (5W+H per control, SoA lines). Per-release evidence packs with hashes. Audit queries with repeatable sampling. A quarterly report for management review. | `keuzes.md`, `tools/`, `docs/` |
@@ -297,14 +297,15 @@ This holds only with the platform settings at the end of this section. Without r
 ## 11. Companion module: NEN7513InzageLog
 A separate Mendix module (Marketplace, in preparation; Mendix 11.12+). Until it is on the Marketplace, the harness ships the package: `bin/setup` puts it in `vendor/modules/NEN7513InzageLog.mpk`, and the `inzage-logging` skill imports it with the official CLI. Tested in a realistic healthcare app: 48 of 48 scenario checks passed, including tamper attempts, SIEM outage, retention and 10,000 events, and it imports with 0 errors in 11.12, 11.16 and 11.18. It logs viewing, searching and exchanging of patient data on the server.
 
-- **Microflows:** `Log_Inzage`, `Log_Zoekactie`, `Log_Uitwisseling` and `Log_Gebeurtenis`.
+- **Version 1.1** (v0.3.9; breaking: `Log_Zoekactie` and `Log_Uitwisseling` take `Autorisatieprotocol` and `Toelichting`). Source and changes: `NEN7513InzageLog` repository, README "Changes in 1.1".
+- **Microflows:** `Log_Inzage`, `Log_Zoekactie`, `Log_Uitwisseling`, `Log_Gebeurtenis`, and for a change in another system `Log_Opdracht` (commits in its own transaction before the call, through the module's one Java action) and `Log_Uitkomst` (uitgevoerd, geweigerd, onbekend).
 - **Fields:** the NEN 7513 fields, with masked display of the identifier.
 - **Integrity:**
   - Append-only, also against the app's own microflows, through a before-commit guard.
   - Fail-closed: if logging fails, the caller's transaction rolls back.
   - Emergency access without a reason and exchange without a receiver are refused.
 - **Review queue:** for the reviewer role, with emergency access first, plus `Steekproef_Maken` for samples. Reviews are append-only, and nobody may review their own access.
-- **"Wie zag dit dossier":** an overview for auditors and reviewers. Each lookup is itself logged.
+- **"Wie zag dit dossier":** an overview for auditors and reviewers. Each lookup is itself logged. Times to the second; both overviews are also snippets (`Logcontrole_Snippet`, `Dossier_Overview_Snippet`) for the app's own layout.
 - **CSV export** of reviews for the quarterly report.
 - **Storage:** `LogStore` is `AppEntity` (default) or `Forward` (asynchronous POST to your SIEM with retry). With Advanced Audit Trail, the commit is captured as well.
 - **Retention:** a scheduled cleanup that deletes only when explicitly switched on, and logs every run. The module's default (1825 days, cleanup off) is a placeholder, not a retention decision: see `beleid/logcontrole.md`.

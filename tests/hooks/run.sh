@@ -192,5 +192,9 @@ t "after a model change the no-change line is gone" 0 "$(printf '%s\n' "$err" | 
 # No git: the tester gate always applies.
 rm -rf .git; printf '#!/bin/sh\nexit 0\n' > checks/check.sh; rm -f docs/verify/report.md .claude/.stop-state/passed
 t "without git a tester report is required" 2 "$(run)"
+# env-guard: whole-environment dumps are refused, single variables and env as a command prefix pass (v0.3.9).
+eg() { printf '%s' "$(python3 -c 'import json,sys;print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]}}))' "$1")" | bash "$H/template/dot-claude/hooks/env-guard.sh" >/dev/null 2>&1; echo $?; }
+for c in 'env' 'printenv | grep -i token' 'set' 'export -p' 'declare -p' 'cat /proc/self/environ' 'ls && env' 'compgen -v'; do t "env-guard blocks: $c" 2 "$(eg "$c")"; done
+for c in 'printenv HOME' 'set -euo pipefail' 'env FOO=1 node x.js' 'export FOO=1' '[ -n "${CI_TOKEN+x}" ] && echo set' 'git status'; do t "env-guard passes: $c" 0 "$(eg "$c")"; done
 rm -rf "$T"
 echo "hooks: $pass passed, $fail failed"; [ "$fail" -eq 0 ]

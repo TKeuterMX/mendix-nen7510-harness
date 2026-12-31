@@ -63,6 +63,17 @@ async function session(browser, user, pass) {
   await page.waitForFunction(() => { try { return !!(window.mx && mx.session && mx.session.getConfig('csrftoken') && mx.data); } catch (e) { return false; } }, null, { timeout: 60000 });
   return { status: 200, ctx, page };
 }
+// A page that ends on the login page (an expired or ended session) answers 401 to every later call: sign in again
+// before the next probe instead of reporting a refusal that is not one (balie-app feedback, v0.3.8).
+async function alive(s) {
+  if (/login\.html/.test(s.page.url())) return false;
+  return s.page.evaluate(() => { try { return !!(window.mx && mx.session && mx.session.getConfig('csrftoken')); } catch (e) { return false; } }).catch(() => false);
+}
+async function fresh(browser, s, user, pass) {
+  if (await alive(s)) return s;
+  await s.ctx.close().catch(() => {});
+  return session(browser, user, pass);
+}
 async function logout(s) {
   await s.page.evaluate(async () => { let t = ''; try { t = mx.session.getConfig('csrftoken'); } catch (e) { /* none */ }
     await fetch('/xas/', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Csrf-Token': t }, body: JSON.stringify({ action: 'logout', params: {} }) }); }).catch(() => {});
@@ -98,15 +109,21 @@ function objectsIn(text) {
     out.login_page = { lang: (html.match(/<html[^>]*\blang="([^"]*)"/i) || [])[1] || null, english_defaults: english };
     await anon.context().close();
     // 2. per user: objects its own pages load (home page and --page paths), and a legacy XPath read per entity
-    out.pages = opt.pages; out.seen = {}; out.xpath = {};
+    out.pages = opt.pages; out.seen = {}; out.xpath = {}; out.sent = {};
     const seenAll = {};
     for (const u of run.users) {
-      const s = await session(browser, u.name, pw[u.name]);
+      let s = await session(browser, u.name, pw[u.name]);
       if (s.status !== 200) { out.seen[u.name] = { login: s.status }; continue; }
       const got = [];
       s.page.on('response', async r => { if (r.url().includes('/xas/')) { try { got.push(...objectsIn(await r.text())); } catch (e) { /* body gone */ } } });
       for (const p of opt.pages) { await s.page.goto(base + p, { waitUntil: 'networkidle' }).catch(() => {}); }
       await s.page.waitForLoadState('networkidle').catch(() => {});
+      // Every object the pages sent to the browser, per type, shown or not (non-persistent copies included): Mendix
+      // sends each new object the role may read. Compare the patients here with the patients the log names.
+      const sent = {}; for (const o of got) (sent[o.type] = sent[o.type] || new Set()).add(o.guid);
+      out.sent[u.name] = Object.fromEntries(Object.entries(sent).map(([t, g]) => [t, g.size]));
+      s = await fresh(browser, s, u.name, pw[u.name]);
+      if (s.status !== 200) { out.seen[u.name] = { login: s.status }; continue; }
       const row = {}, xp = {};
       for (const e of opt.entities) {
         const g = [...new Set(got.filter(o => o.type === e).map(o => o.guid))]; row[e] = g.length; (seenAll[e] = seenAll[e] || new Set()); g.forEach(x => seenAll[e].add(x));
@@ -128,11 +145,13 @@ function objectsIn(text) {
       cand[e] = [...c]; out.id_ranges[e] = { prefixes: pref.map(String), tried: cand[e].length };
     }
     for (const u of run.users) {
-      const s = await session(browser, u.name, pw[u.name]);
+      let s = await session(browser, u.name, pw[u.name]);
       if (s.status !== 200) continue;
       const row = {};
       for (const e of opt.entities) {
         if (!cand[e]) { row[e] = 'no ids seen'; continue; }
+        s = await fresh(browser, s, u.name, pw[u.name]);
+        if (s.status !== 200) { row[e] = 'login failed ' + s.status; continue; }
         const read = new Set();
         for (let i = 0; i < cand[e].length; i += 100) {
           const r = await raw(s.page, { action: 'retrieve_by_ids', params: { ids: cand[e].slice(i, i + 100), schema: {} } });
@@ -159,5 +178,7 @@ function objectsIn(text) {
   }
   console.log('Read it against the seed: a user without a treatment relationship that reads patients by id, or any role that reads');
   console.log('dossier content by id without an inzage event, is a FAIL (NEN033, NEN 7513). "no ids seen": open --page paths that show them.');
+  console.log('objects sent to the browser per user (type: count), shown or not; patients here that the log does not name are a FAIL:');
+  for (const u of run.users) { const t = out.sent[u.name]; if (t) console.log(u.name.padEnd(w) + '  ' + (Object.entries(t).map(([k, n]) => k + ': ' + n).join(', ') || 'none')); }
   console.log(`full result: ${path.relative(root, opt.out)}`);
 })().catch(e => die(e.message));

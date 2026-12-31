@@ -19,7 +19,8 @@ probe() { # $1 label, $2 expected patients read by id by acc_zorgverlener2
   grep -q REUSED "$out" && ok "$1: second --serve reuses the app" || bad "$1: second --serve did not reuse"
   grep -q 'probe rc=0' "$out" && ok "$1: probe ran" || bad "$1: probe did not run ($(cat "$out" "$p" 2>/dev/null | tail -3))"
   grep -q 'admin-default: MxAdmin with password "1": refused' "$p" && ok "$1: default admin refused" || bad "$1: default admin not refused"
-  n=$(grep '^acc_zorgverlener2 ' "$p" | sed -E 's/^acc_zorgverlener2 +[0-9]+ \/ [^/]+\/ ([0-9]+) of.*/\1/')
+  grep -q 'objects sent to the browser per user' "$p" && grep -Eq '^acc_zorgverlener +.*Zorg\.Patient: [0-9]+' "$p" && ok "$1: probe lists the objects sent to the browser (v0.3.9)" || bad "$1: no objects-sent summary"
+  n=$(grep -m1 '^acc_zorgverlener2 ' "$p" | sed -E 's/^acc_zorgverlener2 +[0-9]+ \/ [^/]+\/ ([0-9]+) of.*/\1/')
   [ "$n" = "$2" ] && ok "$1: user without relationship reads $2 patients by id" || bad "$1: user without relationship reads '$n' patients by id, expected $2"
 }
 bash "$here/run.sh" >/dev/null 2>&1; probe clean 0
